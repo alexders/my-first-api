@@ -2,6 +2,8 @@
 import json
 import logging
 from collections.abc import AsyncGenerator
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
 from sqlalchemy import select
@@ -15,6 +17,8 @@ from .embedding import embed_text
 logger= logging.getLogger(__name__)
 settings =get_settings()
 
+TZ = ZoneInfo("Asia/Shanghai")
+
 MAX_ROUNDS = 5
 
 TOOLS = [
@@ -22,14 +26,26 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_memory",
-            "description": "搜索历史对话。用户问过去说过的话、消费金额、日期时用。闲聊不要用。",
+            "description": (
+                "搜索历史对话。用户问过去说过的话、消费金额、日期时用，闲聊不要用。"
+                "用户提到'昨天''今天''上周'这类相对时间时，"
+                "必须根据系统提示里的今天日期换算出 date_from / date_to 再检索。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
                         "description": "搜索关键词，例如 '昨天 午饭 花费'",
-                    }
+                    },
+                    "date_from": {
+                        "type": "string",
+                        "description": "起始日期 YYYY-MM-DD，含当天。用户没说时间就留空",
+                    },
+                    "date_to": {
+                        "type": "string",
+                        "description": "结束日期 YYYY-MM-DD，含当天。用户没说时间就留空",
+                    },
                 },
                 "required": ["query"],
             },
@@ -37,8 +53,14 @@ TOOLS = [
     }
 ]
 
-async def search_memory(query:str,conversation_id:int,exclude_id:int | None) ->str:
-    """检索历史，排除当前这条消息"""
+async def search_memory(
+    query: str,
+    conversation_id: int,
+    exclude_id: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> str:
+    """检索历史，排除当前这条消息；可按日期范围过滤"""
     client = get_llm_client()
     vec = await embed_text(query,client)
     if not vec:
@@ -53,6 +75,20 @@ async def search_memory(query:str,conversation_id:int,exclude_id:int | None) ->s
         if exclude_id is not  None:
             #排除当前这条消息
             stmt = stmt.where(Message.id != exclude_id)
+        # 按日期过滤：date_from 当天 0 点起，date_to 次日 0 点前
+        try:
+            if date_from:
+                start = datetime.combine(
+                    date.fromisoformat(date_from), time.min
+                ).replace(tzinfo=TZ)
+                stmt = stmt.where(Message.created_at >= start)
+            if date_to:
+                end = datetime.combine(
+                    date.fromisoformat(date_to) + timedelta(days=1), time.min
+                ).replace(tzinfo=TZ)
+                stmt = stmt.where(Message.created_at < end)
+        except ValueError:
+            return f"日期格式不对：{date_from} / {date_to}，请用 YYYY-MM-DD"
         stmt =stmt.order_by(Message.embedding.cosine_distance(vec)).limit(5)
         rows=list(db.scalars(stmt).all())
     except Exception as exc:
@@ -62,7 +98,11 @@ async def search_memory(query:str,conversation_id:int,exclude_id:int | None) ->s
         db.close()
     if not rows:
         return "没有找到相关记录"
-    return "\n".join(f"- {m.content}" for m in rows)
+    # 把时间一起带回去，模型才能判断这条是不是用户问的那天
+    # 数据库连接默认时区是 UTC，转成北京时间再给模型，否则显示会差 8 小时
+    return "\n".join(
+        f"- [{m.created_at.astimezone(TZ):%Y-%m-%d %H:%M}] {m.content}" for m in rows
+    )
 
 async def agent_stream(
     messages:list[dict],
@@ -145,6 +185,8 @@ async def agent_stream(
                         query=args.get("query",""),
                         conversation_id=conversation_id,
                         exclude_id=exclude_id,
+                        date_from=args.get("date_from"),
+                        date_to=args.get("date_to"),
                     )
                 else:
                     result = f"未知工具：{name}"

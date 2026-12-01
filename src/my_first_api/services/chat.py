@@ -6,6 +6,8 @@
 import logging
 import time
 from collections.abc import AsyncGenerator
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
 from sqlalchemy import select
@@ -22,10 +24,16 @@ from .embedding import embed_text
 logger = logging.getLogger(__name__)
 settings = get_settings()
 SYSTEM_PROMPT = "你是一个简洁的中文助手，回答控制在 100 字以内。"
+# 容器默认时区是 UTC，必须显式指定，否则早上 8 点前算出来的"今天"是昨天
+TZ = ZoneInfo("Asia/Shanghai")
+WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def load_history(db: Session, conversation_id: int, limit: int = 20) -> list[dict]:
     """取最近 limit 条消息，按时间正序，转成 API 需要的格式。"""
+    # 日期每次请求现取，不能写死在 SYSTEM_PROMPT 里
+    now = datetime.now(TZ)
+    system = f"{SYSTEM_PROMPT}\n今天是 {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]}。"
     stmt = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
@@ -35,7 +43,7 @@ def load_history(db: Session, conversation_id: int, limit: int = 20) -> list[dic
     rows = list(db.scalars(stmt).all())
     rows.reverse()
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system},
         *({"role": m.role, "content": m.content} for m in rows),
     ]
 
