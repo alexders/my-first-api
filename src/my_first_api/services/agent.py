@@ -28,8 +28,10 @@ TOOLS = [
             "name": "search_memory",
             "description": (
                 "搜索历史对话。用户问过去说过的话、消费金额、日期时用，闲聊不要用。"
+                "每次调用本工具都必须带 date_from 和 date_to，重复检索也不能省略。"
                 "用户提到'昨天''今天''上周'这类相对时间时，"
-                "必须根据系统提示里的今天日期换算出 date_from / date_to 再检索。"
+                "必须根据系统提示里的今天日期换算出对应的日期范围再检索。"
+                "用户没说时间时，用今天日期作为 date_from 和 date_to。"
             ),
             "parameters": {
                 "type": "object",
@@ -40,11 +42,11 @@ TOOLS = [
                     },
                     "date_from": {
                         "type": "string",
-                        "description": "起始日期 YYYY-MM-DD，含当天。用户没说时间就留空",
+                        "description": "起始日期 YYYY-MM-DD，含当天。问题涉及时间时必须填，重复检索也要带",
                     },
                     "date_to": {
                         "type": "string",
-                        "description": "结束日期 YYYY-MM-DD，含当天。用户没说时间就留空",
+                        "description": "结束日期 YYYY-MM-DD，含当天。问题涉及时间时必须填，重复检索也要带",
                     },
                 },
                 "required": ["query"],
