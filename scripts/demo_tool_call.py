@@ -1,6 +1,6 @@
 """验证百炼是否支持 function calling，并观察 tool_calls 结构。"""
-import  asyncio
-import  json
+import asyncio
+import json
 
 from my_first_api.config import get_settings
 from my_first_api.llm import get_llm_client

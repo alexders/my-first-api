@@ -16,6 +16,7 @@ from ..db import SessionLocal
 from ..llm import get_llm_client
 from ..models import Conversation, Message, RequestLog
 from ..schemas import ConversationCreate
+from .agent import agent_stream
 from .embedding import embed_text
 
 logger = logging.getLogger(__name__)
@@ -96,12 +97,12 @@ async def event_stream(
         try:
             prompt_vec = await embed_text(prompt, client)
             # 先检索（此时当前消息还没入库，不会检索到自己）
-            hits = (
-                retrieve_similar(db, prompt_vec, conversation_id, 5)
-                if prompt_vec
-                else []
-            )
-            save_message(db, conversation_id, "user", prompt, prompt_vec)
+            # hits = (
+            #     retrieve_similar(db, prompt_vec, conversation_id, 5)
+            #     if prompt_vec
+            #     else []
+            # )
+            user_msg = save_message(db, conversation_id, "user", prompt, prompt_vec)
             history = load_history(db, conversation_id, 10)
         except Exception:
             logger.exception("准备对话上下文失败")
@@ -109,11 +110,11 @@ async def event_stream(
             yield "event: error\ndata: 服务准备失败，请重试\n\n"
             return
 
-        if hits:
-            context = "\n".join(f"- {m.content}" for m in hits)
-            history[0]["content"] += f"\n\n可能相关的历史记录：\n{context}"
-            logger.info("检索到 %d 条：%s", len(hits), [m.id for m in hits])
-            # logger.info(f"拼接的prompt{history[0]['content']}")
+        # if hits:
+        #     context = "\n".join(f"- {m.content}" for m in hits)
+        #     history[0]["content"] += f"\n\n可能相关的历史记录：\n{context}"
+        #     logger.info("检索到 %d 条：%s", len(hits), [m.id for m in hits])
+        #     logger.info(f"拼接的prompt{history[0]['content']}")
 
         # ── 阶段 2：流式生成 ──
         pieces: list[str] = []
@@ -121,7 +122,14 @@ async def event_stream(
         started = time.perf_counter()
         first_token_at: float | None = None
         try:
-            async for piece in llm_stream(history, client, usage_holder):
+            # async for piece in llm_stream(history, client, usage_holder):
+            async for piece in agent_stream(
+                    history,
+                    conversation_id=conversation_id,
+                    exclude_id=user_msg.id,
+                    client=client,
+                    usage_holder=usage_holder,
+            ):
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
                 pieces.append(piece)
