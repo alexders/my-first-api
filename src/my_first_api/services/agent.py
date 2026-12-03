@@ -99,7 +99,7 @@ async def search_memory(
     finally:
         db.close()
     if not rows:
-        return "没有找到相关记录"
+        return "没有找到相关记录（该会话内全部相关消息已检索完毕，不是关键词问题）"
     # 把时间一起带回去，模型才能判断这条是不是用户问的那天
     # 数据库连接默认时区是 UTC，转成北京时间再给模型，否则显示会差 8 小时
     return "\n".join(
