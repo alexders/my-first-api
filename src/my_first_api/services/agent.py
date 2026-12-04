@@ -3,6 +3,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
@@ -11,7 +12,7 @@ from sqlalchemy import select
 from ..config import get_settings
 from ..db import SessionLocal
 from ..llm import get_llm_client
-from ..models import Message
+from ..models import Expense, Message
 from .embedding import embed_text
 from .expenses import format_expense, query_expense
 
@@ -79,6 +80,39 @@ TOOLS = [
                     },
                 },
                 "required": ["date_from", "date_to"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_expense",
+            "description": (
+                "记录一笔支出。用户说花了多少钱、要记账、补记某笔开销时用。"
+                "用户说'昨天'要按系统提示的今天日期换算成 spent_at。"
+                "用户没说类别时，根据描述推断：吃饭=餐饮，打车=交通，买东西=购物。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "spent_at": {
+                        "type": "string",
+                        "description": "消费日期 YYYY-MM-DD",
+                    },
+                    "amount": {
+                        "type": "number",
+                        "description": "金额，单位元",
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "类别，如 餐饮、交通、购物",
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "备注，如 午饭、打车，可选",
+                    },
+                },
+                "required": ["spent_at", "amount", "category"],
             },
         },
     },
@@ -155,6 +189,57 @@ async def query_expense_tool(
     except Exception as exc:
         logger.exception("查询支出失败")
         return f"查询失败：{exc}"
+    finally:
+        db.close()
+async def add_expense_tool(
+    conversation_id: int,
+    spent_at: str,
+    amount: float,
+    category: str,
+    note: str | None = None,
+
+) ->str:
+    """写入一条支出记录，失败返回错误信息。"""
+    db = SessionLocal()
+    try:
+        value =Decimal(str(amount)) # 用 str 中转，避免 float 精度误差
+
+        if value <= 0:
+            return "金额必须大于 0"
+        day = date.fromisoformat(spent_at)
+
+        # 判重：同会话 + 同日期 + 同金额 + 同类别，视为同一笔
+        existing = db.scalars(
+            select(Expense)
+            .where(Expense.conversation_id == conversation_id)
+            .where(Expense.spent_at == day)
+            .where(Expense.amount == value)
+            .where(Expense.category == category)
+        ).first()
+        if existing:
+            return (
+                f"这笔已经记过了，未重复添加：{existing.spent_at} "
+                f"{existing.category} {existing.amount} 元"
+            )
+
+        expense = Expense(
+            conversation_id=conversation_id,
+            amount=value,
+            category=category,
+            spent_at=day,
+            note=note,
+        )
+        db.add(expense)
+        db.commit()
+        db.refresh(expense)
+        suffix = f"（{expense.note}）" if expense.note else ""
+        return f"已记录：{expense.spent_at} {expense.category} {expense.amount} 元{suffix}"
+    except  (ValueError, InvalidOperation):
+        return f"参数格式不对：日期 {spent_at} 应为 YYYY-MM-DD，金额 {amount} 应为数字"
+    except Exception:
+        logger.exception("写入支出失败")
+        db.rollback()
+        return "数据库暂时不可用，请直接告知用户稍后再试，不要重试"
     finally:
         db.close()
 
@@ -249,6 +334,14 @@ async def agent_stream(
                         date_from=args.get("date_from",""),
                         date_to=args.get("date_to",""),
                         category=args.get("category"),
+                    )
+                elif name == "add_expense":
+                    result = await add_expense_tool(
+                        conversation_id=conversation_id,
+                        spent_at=args.get("spent_at",""),
+                        amount=args.get("amount",0),
+                        category=args.get("category",""),
+                        note=args.get("note"),
                     )
                 else:
                     result = f"未知工具：{name}"
