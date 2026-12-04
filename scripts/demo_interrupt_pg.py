@@ -61,6 +61,7 @@ async def main():
 
 
     async  with  AsyncPostgresSaver.from_conn_string(conn_str) as saver:
+        await saver.setup()
         graph =build_graph(saver)
         config={"configurable": {"thread_id": THREAD_ID}}
         snapshot = await graph.aget_state(config)

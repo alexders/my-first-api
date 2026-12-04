@@ -13,6 +13,7 @@ from ..db import SessionLocal
 from ..llm import get_llm_client
 from ..models import Message
 from .embedding import embed_text
+from .expenses import format_expense, query_expense
 
 logger= logging.getLogger(__name__)
 settings =get_settings()
@@ -27,11 +28,10 @@ TOOLS = [
         "function": {
             "name": "search_memory",
             "description": (
-                "搜索历史对话。用户问过去说过的话、消费金额、日期时用，闲聊不要用。"
-                "每次调用本工具都必须带 date_from 和 date_to，重复检索也不能省略。"
-                "用户提到'昨天''今天''上周'这类相对时间时，"
-                "必须根据系统提示里的今天日期换算出对应的日期范围再检索。"
-                "用户没说时间时，用今天日期作为 date_from 和 date_to。"
+                "搜索历史对话原文。用户问'我之前说过什么''当初是怎么说的'"
+                "这类回忆原话的问题时用。不要用来查金额、统计、日期。"
+                "每次调用本工具都必须带 date_from 和 date_to。"
+                "用户提到'昨天''今天''上周'时，按系统提示里的今天日期换算出对应日期范围。"
             ),
             "parameters": {
                 "type": "object",
@@ -52,7 +52,36 @@ TOOLS = [
                 "required": ["query"],
             },
         },
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_expenses",
+            "description": (
+                "按日期范围精确查询支出账目。用户问某天或某段时间花了多少钱、"
+                "某类消费多少、合计多少时，必须用这个工具，不要用 search_memory。"
+                "用户说'昨天'要按系统提示的今天日期换算成具体日期。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "date_from": {
+                        "type": "string",
+                        "description": "起始日期 YYYY-MM-DD，含当天",
+                    },
+                    "date_to": {
+                        "type": "string",
+                        "description": "结束日期 YYYY-MM-DD，含当天",
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "可选类别，如 餐饮、交通。不确定就不填",
+                    },
+                },
+                "required": ["date_from", "date_to"],
+            },
+        },
+    },
 ]
 
 async def search_memory(
@@ -105,6 +134,30 @@ async def search_memory(
     return "\n".join(
         f"- [{m.created_at.astimezone(TZ):%Y-%m-%d %H:%M}] {m.content}" for m in rows
     )
+
+async def query_expense_tool(
+    conversation_id:int,
+    date_from:str,
+    date_to:str,
+    category:str |None =None
+) ->str:
+    """按日期精确查询支出账目，失败返回错误信息。"""
+    db = SessionLocal()
+    try:
+        rows = query_expense(
+            db,
+            conversation_id=conversation_id,
+            date_from=date.fromisoformat(date_from),
+            date_to=date.fromisoformat(date_to),
+            category=category
+        )
+        return format_expense(rows)
+    except Exception as exc:
+        logger.exception("查询支出失败")
+        return f"查询失败：{exc}"
+    finally:
+        db.close()
+
 
 async def agent_stream(
     messages:list[dict],
@@ -189,6 +242,13 @@ async def agent_stream(
                         exclude_id=exclude_id,
                         date_from=args.get("date_from"),
                         date_to=args.get("date_to"),
+                    )
+                elif name == "query_expenses":
+                    result = await query_expense_tool(
+                        conversation_id=conversation_id,
+                        date_from=args.get("date_from",""),
+                        date_to=args.get("date_to",""),
+                        category=args.get("category"),
                     )
                 else:
                     result = f"未知工具：{name}"
