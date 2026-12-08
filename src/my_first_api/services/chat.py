@@ -20,10 +20,20 @@ from ..models import Conversation, Message, RequestLog
 from ..schemas import ConversationCreate
 from .agent import agent_stream
 from .embedding import EMBED_MODEL, embed_text
+from .semantic_cache import (
+    clear_conversation_cache,
+    find_cached_answer,
+    mark_hit,
+    save_cache,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
-SYSTEM_PROMPT = "你是一个简洁的中文助手，回答控制在 100 字以内。"
+SYSTEM_PROMPT = (
+    "你是一个简洁的中文助手，回答控制在 100 字以内。"
+    "不要因为历史消息里出现过账目就重复记账；"
+    "只有用户当前消息明确要求记账时才调用 add_expense。"
+)
 # 容器默认时区是 UTC，必须显式指定，否则早上 8 点前算出来的"今天"是昨天
 TZ = ZoneInfo("Asia/Shanghai")
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
@@ -122,6 +132,7 @@ async def event_stream(
     conversation_id: int, prompt: str, client: AsyncOpenAI | None = None
 ) -> AsyncGenerator[str, None]:
     """流式输出，同时把这一轮的问答存进数据库。"""
+    started = time.perf_counter()
     client = client or get_llm_client()
     db = SessionLocal()
     request_id = str(uuid.uuid4())
@@ -147,6 +158,12 @@ async def event_stream(
             #     if prompt_vec
             #     else []
             # )
+            cache_row = None
+            if prompt_vec:
+                try:
+                    cache_row =find_cached_answer(db, conversation_id, prompt_vec)
+                except Exception:
+                    logger.exception("查询语义缓存失败，继续正常流程")
             user_msg = save_message(db, conversation_id, "user", prompt, prompt_vec)
             history = load_history(db, conversation_id, 10)
         except Exception:
@@ -160,6 +177,51 @@ async def event_stream(
         #     history[0]["content"] += f"\n\n可能相关的历史记录：\n{context}"
         #     logger.info("检索到 %d 条：%s", len(hits), [m.id for m in hits])
         #     logger.info(f"拼接的prompt{history[0]['content']}")
+        # ── 缓存命中：不调用模型 ──
+        if cache_row is not None:
+            reply =cache_row.answer
+            try:
+                reply_usage: dict = {}
+                reply_start = time.perf_counter()
+                reply_vec = await embed_text(reply, client, reply_usage)
+                row = _build_embedding_log(
+                    request_id,
+                    conversation_id,
+                    reply_usage,
+                    (time.perf_counter() - reply_start)*1000
+                )
+                if row:
+                    call_logs.append(row)
+                save_message(db, conversation_id, "assistant", reply, reply_vec)
+            except  Exception:
+                logger.exception("保存缓存回答失败")
+                db.rollback()
+                yield "event: error\ndata: 回答已生成但保存失败\n\n"
+                return
+            try:
+                mark_hit(db,cache_row)
+            except Exception:
+                logger.exception("更新缓存命中次数失败")
+                db.rollback()
+
+            total_ms = (time.perf_counter() - started) * 1000
+            call_logs.append({
+                "request_id": request_id,
+                "conversation_id": conversation_id,
+                "round_no": None,
+                "call_type": "cache_hit",
+                "model": "cache",
+                "tool_names": None,
+                "prompt_token": 0,
+                "completion_token": 0,
+                "cached_token": 0,
+                "ttft_ms": 0,
+                "total_ms": round(total_ms),
+            })
+            logger.info("会话 %s 命中语义缓存，跳过模型调用", conversation_id)
+            yield f"data: {reply.replace(chr(10), ' ')}\n\n"
+            yield "event: done\ndata: [DONE]\n\n"
+            return
 
         # ── 阶段 2：流式生成 ──
         pieces: list[str] = []
@@ -214,6 +276,23 @@ async def event_stream(
             if row:
                 call_logs.append(row)
             save_message(db, conversation_id, "assistant", reply, reply_vec)
+            # ── 维护语义缓存 ──
+            used_tools:set[str] = set()
+            for log in call_logs:
+                if log.get("call_type") == "llm_tool" and log.get("tool_names") is not None:
+                    used_tools.update(
+                        t.strip() for t in log["tool_names"].split(",") if t.strip()
+                    )
+            try:
+                if "add_expense" in used_tools:
+                   cleared = clear_conversation_cache(db,conversation_id)
+                   logger.info("会话 %s 发生写操作，清空缓存 %d 条", conversation_id, cleared)
+                elif not  used_tools and prompt_vec:
+                    save_cache(db,conversation_id,prompt,prompt_vec,reply)
+                    logger.info("会话 %s 写入语义缓存", conversation_id)
+            except Exception:
+                    logger.exception("维护语义缓存失败")
+                    db.rollback()
         except Exception:
             logger.exception("保存回复失败")
             db.rollback()

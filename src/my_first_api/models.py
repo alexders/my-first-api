@@ -73,6 +73,23 @@ class RequestLog(Base):
     tool_names: Mapped[str | None] = mapped_column(String(200), nullable=True)
     cached_token:Mapped[int] = mapped_column(server_default="0")
 
+
+class SemanticCache(Base):
+    __tablename__ = "semantic_cache"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    query: Mapped[str] = mapped_column(Text)
+    query_embedding: Mapped[list[float]] = mapped_column(Vector(1024))
+    answer: Mapped[str] = mapped_column(Text)
+    hit_count: Mapped[int] = mapped_column(server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Expense(Base):
     __tablename__ = "expenses"
 

@@ -18,6 +18,7 @@ PRICES = {
     "qwen4-max": {"input": 10.0, "cached": 0.5, "output": 30.0},
     # text-embedding-v3 价格待确认，先按 0 计，报表会提示
     "text-embedding-v3": {"input": 0.0, "cached": 0.0, "output": 0.0},
+    "cache": {"input": 0.0, "cached": 0.0, "output": 0.0},
 }
 
 CATEGORIES = [
