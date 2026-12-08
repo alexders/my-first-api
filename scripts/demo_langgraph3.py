@@ -1,22 +1,20 @@
 """LangGraph 第 2 步：Agent 循环（工具 + 条件边）。"""
 import asyncio
 import json
-import  sys
+import sys
 from datetime import datetime
 from typing import Annotated, TypedDict
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from my_first_api import config
 from my_first_api.config import get_settings
 from my_first_api.llm import get_llm_client
 from my_first_api.services.agent import TOOLS, search_memory
-
 
 if sys.platform == "win32":
     # psycopg 异步模式不支持 Windows 默认的 ProactorEventLoop

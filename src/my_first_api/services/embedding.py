@@ -13,13 +13,15 @@ EMBED_MODEL = "text-embedding-v3"
 
 
 async def embed_texts(
-    texts: list[str], client: AsyncOpenAI | None = None
+    texts: list[str], client: AsyncOpenAI | None = None,usage_holder: dict | None = None,
 ) -> list[float]:
     if not texts:
         return []
     cli = client or get_llm_client()
     try:
         res = await cli.embeddings.create(model=EMBED_MODEL, input=texts)
+        if usage_holder is not None and res.usage is not None:
+            usage_holder["usage"] = res.usage
     except Exception:
         logger.exception("向量化失败，%d 条文本不存向量", len(texts))
         return [None] * len(texts)
@@ -30,6 +32,6 @@ async def embed_texts(
 """单条文本向量化。"""
 
 
-async def embed_text(text: str, client: AsyncOpenAI | None) -> list[float] | None:
-    result = await embed_texts([text], client)
+async def embed_text(text: str, client: AsyncOpenAI | None,usage_holder: dict | None = None,) -> list[float] | None:
+    result = await embed_texts([text], client, usage_holder)
     return result[0] if result else None

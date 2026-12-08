@@ -1,12 +1,8 @@
 """用 MCP 客户端连接本地 server，列出工具并调用一次。"""
 import asyncio
 
-from mcp import ClientSession ,StdioServerParameters
+from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-
-
-
-
 
 
 async def main():

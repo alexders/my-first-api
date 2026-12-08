@@ -1,16 +1,15 @@
 """LangGraph interrupt 跨进程示例：PostgresSaver + 人工确认。"""
-import  asyncio
+import asyncio
 import sys
-from typing import Annotated,TypedDict
-from unittest import result
+from typing import Annotated, TypedDict
 
-from langchain_core.messages import  AIMessage
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph import END ,START,StateGraph
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.types import Command,interrupt
-from my_first_api.config import get_settings
+from langgraph.types import Command, interrupt
 
+from my_first_api.config import get_settings
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

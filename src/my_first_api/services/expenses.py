@@ -1,10 +1,9 @@
 """支出查询：按日期范围和类别精确查询。"""
 import logging
-
 from datetime import date
 from decimal import Decimal
 
-from  sqlalchemy import select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Expense
@@ -40,6 +39,6 @@ def format_expense(rows: list[Expense]) -> str:
         + (f"（{r.note}）" if r.note else "")
         for r in rows
     ]
-    total = sum((r.amount for r in rows), Decimal("0"))
+    total = sum((r.amount for r in rows), Decimal(0))
     lines.append(f"合计：{total} 元")
     return "\n".join(lines)

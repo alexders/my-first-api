@@ -1,9 +1,8 @@
 """LangGraph 第 1 步：最小对话图（无工具、无循环）。"""
 import asyncio
+from typing import Annotated, TypedDict
 
-from typing import Annotated ,TypedDict
-
-from langgraph.graph import END,START,StateGraph
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
 from my_first_api.config import get_settings

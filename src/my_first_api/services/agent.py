@@ -4,6 +4,7 @@ import logging
 from collections.abc import AsyncGenerator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
+from time import perf_counter
 from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
@@ -250,12 +251,17 @@ async def agent_stream(
     exclude_id:int | None = None,
     client:AsyncOpenAI |None =None,
     usage_holder:dict |None =None,
+    request_id: str | None = None,
+    call_logs: list[dict] | None = None,
 ) ->AsyncGenerator[str | None]:
     """流式 ReAct：模型自己决定调工具还是直接回答。"""
     client = client or get_llm_client()
 
     for round_no in range(1,MAX_ROUNDS+1):
         tool_buf :dict[int,dict]={}
+        round_started = perf_counter()
+        round_first_token_at: float | None = None
+        round_usage = None
         got_content =False
 
         stream = await  client.chat.completions.create(
@@ -267,14 +273,18 @@ async def agent_stream(
             stream_options= { "include_usage":True},
         )
         async  for chunk in stream:
-            if chunk.usage and usage_holder is not None:
-                usage_holder['usage'] =chunk.usage
+            if chunk.usage:
+                round_usage = chunk.usage
+                if usage_holder is not None:
+                    usage_holder["usage"] = chunk.usage
             if not chunk.choices:
                 continue
             delta =chunk.choices[0].delta
 
             if delta.content:
                 got_content =True
+                if round_first_token_at is None:
+                    round_first_token_at = perf_counter()
                 yield  delta.content
 
             if delta.tool_calls:
@@ -288,6 +298,29 @@ async def agent_stream(
                         buf["name"] =tc.function.name
                     if tc.function and tc.function.arguments:
                         buf["arguments"] += tc.function.arguments
+        if call_logs is not None:
+            details = getattr(round_usage,"prompt_tokens_details",None)
+            cached = getattr(details,"cached_tokens",0) or 0
+            call_logs.append({
+                "request_id": request_id,
+                "conversation_id": conversation_id,
+                "round_no": round_no,
+                "call_type":"llm_tool" if tool_buf else "llm_answer",
+                "tool_names":",".join(
+                    sorted({
+                        b["name"] for b in tool_buf.values() if b["name"]
+                    })
+                ) or None,
+                "prompt_token": getattr(round_usage,"prompt_tokens",0) or 0,
+                "completion_token": getattr(round_usage,"completion_tokens",0) or 0,
+                "cached_token": cached,
+                "ttft_ms": int((round_first_token_at - round_started) * 1000) if round_first_token_at else None,
+                "total_ms": int((perf_counter() - round_started) * 1000),
+                "model": settings.llm_model,
+            })
+
+
+
         if got_content:
             return
         if not tool_buf:

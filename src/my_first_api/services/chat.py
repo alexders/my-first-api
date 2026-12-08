@@ -2,9 +2,9 @@
 
 以后接真模型时，只改这一层，路由层不用动。
 """
-
 import logging
 import time
+import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -19,7 +19,7 @@ from ..llm import get_llm_client
 from ..models import Conversation, Message, RequestLog
 from ..schemas import ConversationCreate
 from .agent import agent_stream
-from .embedding import embed_text
+from .embedding import EMBED_MODEL, embed_text
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -93,6 +93,30 @@ def save_message(
     db.refresh(message)
     return message
 
+def _build_embedding_log(
+        request_id : str,
+        conversation_id:int,
+        usage_holder:dict,
+        elapsed_ms:float
+) -> dict | None:
+    """把一次 embedding 调用组装成 request_log 的一行。没拿到 usage 就不记。"""
+    usage = usage_holder.get('usage')
+    if not usage:
+        return None
+    return {
+        "request_id": request_id,
+        "conversation_id": conversation_id,
+        "round_no": None,
+        "call_type": "embedding",
+        "model": EMBED_MODEL,
+        "tool_names": None,
+        "prompt_token": usage.prompt_tokens,
+        "completion_token": 0,
+        "cached_token": 0,
+        "ttft_ms": None,
+        "total_ms": round(elapsed_ms),
+    }
+
 
 async def event_stream(
     conversation_id: int, prompt: str, client: AsyncOpenAI | None = None
@@ -100,10 +124,23 @@ async def event_stream(
     """流式输出，同时把这一轮的问答存进数据库。"""
     client = client or get_llm_client()
     db = SessionLocal()
+    request_id = str(uuid.uuid4())
+    call_logs : list[dict] =[]
     try:
         # ── 阶段 1：准备上下文（失败就无法开口）──
         try:
-            prompt_vec = await embed_text(prompt, client)
+            prompt_usage:dict ={}
+            embed_started = time.perf_counter()
+
+            prompt_vec = await embed_text(prompt, client,prompt_usage)
+            row = _build_embedding_log(
+                request_id,
+                conversation_id,
+                prompt_usage,
+                (time.perf_counter() -embed_started)*1000
+            )
+            if row:
+                call_logs.append(row)
             # 先检索（此时当前消息还没入库，不会检索到自己）
             # hits = (
             #     retrieve_similar(db, prompt_vec, conversation_id, 5)
@@ -137,6 +174,8 @@ async def event_stream(
                     exclude_id=user_msg.id,
                     client=client,
                     usage_holder=usage_holder,
+                    request_id=request_id,
+                    call_logs =call_logs
             ):
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
@@ -163,32 +202,50 @@ async def event_stream(
         # ── 阶段 3：落库 ──
         reply = "".join(pieces)
         try:
-            reply_vec = await embed_text(reply, client)
+            reply_usage :dict = {}
+            reply_start  =time.perf_counter()
+            reply_vec = await embed_text(reply, client,reply_usage)
+            row =_build_embedding_log(
+               request_id,
+                conversation_id,
+                reply_usage,
+                (time.perf_counter() - reply_start)*1000
+            )
+            if row:
+                call_logs.append(row)
             save_message(db, conversation_id, "assistant", reply, reply_vec)
         except Exception:
             logger.exception("保存回复失败")
             db.rollback()
             yield "event: error\ndata: 回答已生成但保存失败\n\n"
             return
-        # ── 阶段 4：记录指标 ──
-        try:
-            db.add(
-                RequestLog(
-                    conversation_id=conversation_id,
-                    prompt_token=usage.prompt_tokens if usage else 0,
-                    completion_token=usage.completion_tokens if usage else 0,
-                    ttft_ms=round(ttft_ms) if ttft_ms is not None else None,
-                    total_ms=round(total_ms),
-                )
-            )
-            db.commit()
-        except Exception:
-            logger.exception("记录请求指标失败")
-            db.rollback()
+        # # ── 阶段 4：记录指标 ──
+        # try:
+        #     db.add(
+        #         RequestLog(
+        #             conversation_id=conversation_id,
+        #             prompt_token=usage.prompt_tokens if usage else 0,
+        #             completion_token=usage.completion_tokens if usage else 0,
+        #             ttft_ms=round(ttft_ms) if ttft_ms is not None else None,
+        #             total_ms=round(total_ms),
+        #         )
+        #     )
+        #     db.commit()
+        # except Exception:
+        #     logger.exception("记录请求指标失败")
+        #     db.rollback()
 
         logger.info("会话 %s 完成一轮问答，%d 字", conversation_id, len(reply))
         yield "event: done\ndata: [DONE]\n\n"
     finally:
+        try:
+            for row in call_logs:
+                db.add(RequestLog(**row))
+            if call_logs:
+                db.commit()
+        except Exception:
+            logger.exception("记录调用指标失败")
+            db.rollback()
         db.close()
 
 
