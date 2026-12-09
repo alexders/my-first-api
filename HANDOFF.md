@@ -1,6 +1,6 @@
 # 项目交接文档
 
-> 更新时间：2026-12-04
+> 更新时间：2026-12-09
 > 用途：新开对话时，把这份文档内容发给 AI，即可无缝接续上下文。
 
 ---
@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 学习进度：9.5 / 12 步
+## 2. 学习进度：12 / 12 步（+ Skills 扩展）
 
 | 步骤 | 状态 | 产出 |
 |---|---|---|
@@ -27,52 +27,127 @@
 | 7 LLM 基础 | ✅ | 通义千问调用、结构化抽取（json_object + Pydantic + 重试） |
 | 8 RAG 全链路 | ✅ | text-embedding-v3、pgvector、SSE 流式、usage 统计、prompt 瘦身 |
 | 9 评测与可观测 | ✅ | Recall@K / MRR 评测集、K 值 A/B、request_log 表 |
-| 10 Agent 与编排 | ✅ 核心达标 | 手写 ReAct + LangGraph 六项能力 + MCP |
-| 11 性能与成本 | ⬜ 下一步 | 见第 7 节 |
-| 12 微调与多模态 | ⬜ 可选 | 建议只读概念，不动手 |
+| 10 Agent 与编排 | ✅ | 手写 ReAct + LangGraph 六项能力 + MCP |
+| 11 性能与成本 | ✅ | 成本核算、语义缓存、意图分类 + 模型路由 |
+| 12 微调与多模态 | ✅ 只读完成 | 微调/LoRA/QLoRA、多模态原理、技术选型决策框架 |
+| 扩展：Agent Skills | ✅ 最小实现 | SKILL.md + 技能加载器 + read_skill 工具 |
+
+第 11 步的 Ollama 本地模型对比（可选）未做：服务器 1.9GB 内存 / 2 核 / 无 GPU，笔记本可跑但仅限实验。
 
 ---
 
 ## 3. 项目现有能力
 
-### 3.1 聊天问答
+### 3.1 请求链路
+
+```
+用户提问
+  → 问题向量化（text-embedding-v3）
+  → 意图分类（qwen4-35b-a3b）
+      ├─ chat：查语义缓存 → 命中直接返回
+      │         未命中 → qwen4-35b-a3b 回答（不传工具）→ 写缓存
+      └─ query / write / recall / unknown：
+                qwen4-max + 三业务工具 + read_skill → 不写缓存
+  → 业务请求注入技能目录；命中技能时 read_skill 读取 SKILL.md 正文
+  → 写操作（add_expense）发生后清空该会话缓存
+  → request_log 记录 intent / embedding / llm_tool / llm_answer / cache_hit
+```
+
 - SSE 流式接口：`GET /chat/stream?conversation_id=X&message=Y`
 - 最近 10 条历史 + 按需检索
-- `request_log` 记录 prompt_token / completion_token / ttft_ms / total_ms
+- `system prompt` 每次请求动态注入日期，时区 `Asia/Shanghai`
 
-### 3.2 Agent 三工具（`services/agent.py`）
+### 3.2 意图分类（`services/intent.py`）
+
+| 标签 | 含义 | 路由 |
+|---|---|---|
+| `chat` | 打招呼、闲聊、情绪、建议、日程安排 | qwen4-35b-a3b，不传工具，可缓存 |
+| `query` | 查支出、金额、统计 | qwen4-max + 工具 |
+| `write` | 记账、补记支出 | qwen4-max + 工具 |
+| `recall` | 回忆过去说过的话 | qwen4-max + 工具 |
+| `unknown` | 无法判断 | 按业务处理，走 qwen4-max |
+
+- 分类失败或解析失败一律返回 `unknown`，走安全路径
+- 测试结果：17/17 正确（含报告类），危险误判（业务→闲聊）0
+
+### 3.3 Agent 工具（`services/agent.py`）
+
 | 工具 | 用途 | 实现 |
 |---|---|---|
 | `search_memory` | 回忆聊天原话 | pgvector 相似度 + 日期过滤 |
 | `query_expenses` | 查精确账目 | SQL + 汇总 |
 | `add_expense` | 记账 | SQL 写入 + 判重 |
+| `read_skill` | 按需加载技能正文 | 读取 `skills/*/SKILL.md`，白名单校验 |
 
-意图判断方式：**LLM function calling（`tool_choice="auto"`）+ 工具描述**，代码只做执行分发。
+工具描述已加入负向约束：
 
-### 3.3 数据表
-- `items` / `conversations` / `messages`（含 1024 维 embedding）/ `request_log`
-- `expenses`（amount Numeric(10,2) / spent_at Date / category / note / conversation_id）
-- `checkpoints` 系列（LangGraph 自管，不归 Alembic）
+- `search_memory` 不用于查金额、统计、安排日程、做计划、给建议、闲聊
+- `add_expense` 只在当前消息明确要求记账时调用，历史有账目也不重复记
 
-### 3.4 学习用 demo（`scripts/`）
-- `demo_langgraph.py`：State / 条件边 / 回环 / MemorySaver / 流式
-- `demo_interrupt.py`：interrupt 内存版
-- `demo_interrupt_pg.py`：interrupt 跨进程（start / show / resume）
-- `demo_langgraph_mcp.py`：LangGraph 通过 MCP 协议调工具
-- `mcp_server.py`：把 search_memory 暴露成 MCP server
-- `demo_expense_query.py` / `demo_dedup_expense.py`：查询与判重验证
+### 3.4 语义缓存（`services/semantic_cache.py`）
+
+- 表 `semantic_cache`：`conversation_id` / `query` / `query_embedding(Vector 1024)` / `answer` / `hit_count` / `created_at`
+- 相似度阈值 `0.95`（cosine 距离 < 0.05）
+- TTL 60 分钟
+- 只缓存 `intent == "chat"` 且未调用任何工具的请求
+- 命中后跳过 LLM，直接返回缓存答案
+- `add_expense` 写成功后清空该会话缓存
+
+实测：
+
+| 场景 | 结果 |
+|---|---|
+| 精确重复 | 4.1s → 2.25s（本地 SSH 隧道环境，生产 DB 本地会更快） |
+| 换说法 5 句 | 0/4 命中（0.95 阈值） |
+| 相似度 | 你好 1.0、嗨你好呀 0.885、早上好 0.822、hello 0.811、在吗 0.629 |
+
+结论：0.95 阈值下语义缓存主要用于“重复问同一句”，降阈值收益小、误命中风险大。
+
+### 3.5 数据表
+
+- `items` / `conversations` / `messages`（含 1024 维 embedding）
+- `request_log`：每次调用一行
+  - `request_id` / `round_no` / `call_type` / `model` / `tool_names` / `cached_token`
+  - `call_type`：`intent` / `embedding` / `llm_tool` / `llm_answer` / `cache_hit` / `legacy`
+- `expenses`：`amount Numeric(10,2)` / `spent_at Date` / `category` / `note` / `conversation_id`
+- `semantic_cache`：语义缓存
+- `checkpoints` 系列：LangGraph 自管，不归 Alembic
+
+### 3.6 学习与验证脚本（`scripts/`）
+
+- `cost_report.py`：按 request_id 聚合成本，输出总览 / 分类 / 模型 / 按天 / 数据质量
+- `demo_intent.py`：意图分类器准确率与危险误判
+- `demo_model_route.py`：qwen4-35b-a3b vs qwen4-max 工具路由对比
+- `demo_model_quality.py`：两个模型的回答质量、token、耗时对比
+- `demo_langgraph.py` / `demo_interrupt.py` / `demo_interrupt_pg.py`
+- `demo_langgraph_mcp.py` / `mcp_server.py`
+- `demo_expense_query.py` / `demo_dedup_expense.py`
+
+### 3.7 Skills（`services/skills.py` + `skills/`）
+
+- 每个技能一个目录：`skills/<name>/SKILL.md`
+- frontmatter 的 `name` + `description` 是路由依据
+- `list_skills()`：业务请求只注入目录，约 50~100 token
+- `read_skill(name)`：命中时读取正文，白名单校验，去掉 frontmatter
+- 首个技能：`monthly-expense-report`，流程为 read_skill → query_expenses → 按模板输出
+- 实测报告请求：3 轮 qwen4-max，约 2.9 分，7.4 秒
 
 ---
 
 ## 4. 关键设计决策（面试可讲）
 
-1. **Agent 按需检索替代固定全量检索**：闲聊不再白烧 token，验证过“你好”不触发工具。
-2. **语义检索解决不了精确查询**：金额/日期必须走 SQL，向量只用于“我说过什么”。
-3. **检索必须加时间维度**：语义相似 ≠ 事实正确（“昨天”捞到 5 天前的记录）。
-4. **system prompt 每次请求动态注入日期**，时区固定 `Asia/Shanghai`（容器默认 UTC）。
-5. **重复记账判重**：会话 + 日期 + 金额 + 类别四要素，宁可少记不可重记。
-6. **金额用 Numeric 不用 float**，float 转 Decimal 经 `str` 中转。
-7. **LangGraph 与线上手写版完全独立**：不替换生产代码，等有真实需求再换。
+1. **一次请求 ≠ 一次模型调用**：Agent 调工具就是 2 轮 LLM，成本必须按每次调用累加。
+2. **token 口径**：`cached_token` 是 `prompt_token` 的子集，成本按“未命中 + 命中 + 输出”三段算。
+3. **金额/日期必须走 SQL**：向量只用于“我说过什么”，不能保证精确事实。
+4. **检索必须加时间维度**：语义相似 ≠ 事实正确。
+5. **模型路由基于意图，不基于模型行为**：先分类再选模型，避免“便宜模型没调工具”被误判成闲聊。
+6. **语义缓存只缓存闲聊**：业务答案依赖账目数据，不能缓存。
+7. **写操作清缓存**：数据变了，旧答案必须失效，宁可少命中不可答错。
+8. **便宜模型不带工具**：闲聊请求不传工具定义，prompt 从 800+ token 降到 200 左右，双重省钱。
+9. **不确定时走贵模型**：分类器失败返回 `unknown`，按业务处理，安全优先。
+10. **提示词负向约束要精确**：避免“不要调 search_memory”把该调的 `query_expenses` 也压掉。
+11. **技能采用渐进式披露**：平时只放 `name + description`，命中时才 `read_skill` 读正文，避免提示词膨胀。
+12. **技能是流程，不是工具**：工具是原子操作，技能负责多步骤顺序、输出模板和安全规则。
 
 ---
 
@@ -83,25 +158,45 @@
 | 迁移执行后 LangGraph 表消失 | autogenerate 把 ORM 未定义的表当成待删除 | `env.py` 加 `include_object` 过滤 `checkpoint*` |
 | `relation "checkpoints" does not exist` | 入口脚本漏调 `await saver.setup()` | 每个 saver 入口都调 setup（幂等） |
 | MCP `Connection closed` | 子进程启动时 ImportError，父进程只看到管道断 | 手动 `import mcp_server` 看真实报错 |
-| `langchain-mcp-adapters` 导入失败 | `mcp` 2.x 大版本重构，接口变动 | 锁 `mcp[cli]>=1.13,<2` |
+| `langchain-mcp-adapters` 导入失败 | `mcp` 2.x 大版本重构 | 锁 `mcp[cli]>=1.13,<2` |
 | psycopg 异步 `InterfaceError` | Windows 默认 ProactorEventLoop 不支持 | `WindowsSelectorEventLoopPolicy` |
 | `KeyError: 'messages'`（LangGraph） | State 字段名写错，未声明字段被静默丢弃 | 排查先看 State 定义 |
-| 改成 `list[dict]` 后 `AttributeError` | 去掉 `add_messages` 后 dict 不再转消息对象，且节点返回变成覆盖 | 保留 `Annotated[list, add_messages]` |
-| 流式输出“一下子出来” | 节点内部用非流式 `create()` | `stream=True` + `get_stream_writer()` + `stream_mode="custom"` |
-| 模型反复换词重试 | 工具返回“没找到”被理解为关键词不当 | 返回事实描述“已检索完毕，不是关键词问题” |
-| `logger.info` 不打印 | 脚本未配置 logging，默认 WARNING | `basicConfig` 或单独设置模块级别 |
-| 数据库超时后模型继续重试 | 基础设施异常被当成查询失败 | 返回“服务暂不可用，请勿重试” |
+| 去掉 `add_messages` 后 `AttributeError` | dict 不再转消息对象，节点返回变成覆盖 | 保留 `Annotated[list, add_messages]` |
+| 流式输出“一下子出来” | 节点内部用非流式 `create()` | `stream=True` + `get_stream_writer()` |
+| `import time` 冲突 | 和 `datetime.time` 重名 | `from time import perf_counter` |
+| `round_usage` 一直是 None | 赋值写在 `if chunk.usage` 外面 | 放进判断内部 |
+| TTFT 接近 0 | 首字时间记在内容判断外面 | 移进 `if delta.content` |
+| 插入时报字段名错误 | ORM 列名单数，API 属性复数 | `prompt_token` vs `prompt_tokens` |
+| `join(None)` 崩溃 | `or None` 放进了 join 里面 | 先 join 再 `or None` |
+| B025 重复异常 | 注释掉 try 但留下 except | 删干净 |
+| 报表成本全是 0 | 日志字典漏了 `model` 字段 | 每行必须记录实际模型 |
+| 缓存永远不命中 | `cosine_similarity` 不存在、`save_cache` 少传 answer、ORM 位置参数 | 用 `cosine_distance`，关键字参数 |
+| 便宜模型多轮里漏调工具 | 35b 在真实上下文里直接编造账目答案 | 改用意图分类做路由，业务请求走 qwen4-max |
+| “你好”误调 `add_expense` | 历史账目把模型带偏 | 收紧工具描述 + 系统提示 |
+| 业务答案被缓存 | 用“没调工具”当闲聊判断 | 缓存只看 `intent == "chat"` |
+| 本地延迟虚高 | SSH 隧道放大 DB 往返 | 生产 DB 本地连接会低很多 |
+| 报告技能不触发 | 意图分类把“出报告”判成 chat | `query` 分类加入报告/汇总/趋势；测试集加到 17 条 |
+| 技能正文读不到 | Dockerfile 没复制 `skills/` | `COPY skills ./skills` |
+| 业务请求误报告警 | 告警写在 `used_tools` 循环内 | 移到循环外 |
+| 报告查不到旧账 | `expenses` 按 `conversation_id` 隔离 | 新会话是新账本；需要用户/账本 id |
+| `read_skill` 路径穿越 | 直接把 name 拼进路径 | 目录名白名单校验 |
 
 ---
 
 ## 6. 当前状态
 
-- ✅ 线上部署完成，三工具路由可用
-- ✅ 本地可验证：记账 → 查回 → 判重
-- ⚠️ 测试数据污染：会话 3 有大量重复测试消息，影响检索质量
+- ✅ 线上部署完成，意图路由 + 三业务工具 + read_skill 可用
+- ✅ 成本核算、语义缓存、模型路由均已验证
+- ✅ 意图分类器 17/17，危险误判 0
+- ✅ 闲聊成本约 0.02 分/次，业务请求约 1.1~1.4 分/次
+- ✅ Skills 最小实现：monthly-expense-report 已跑通
+- ⚠️ 报告请求约 2.9 分/次，3 轮 qwen4-max
 - ⚠️ 本地直连生产库（同一套数据）
+- ⚠️ 测试数据污染：会话 14~20 有测试消息和账目
+- ⚠️ 累计报表混有路由上线前的旧数据，分类平均被稀释
 
 ### 已知短板
+
 | 项 | 影响 |
 |---|---|
 | 没有前端 | 只能拼 URL 用 |
@@ -110,25 +205,41 @@
 | 类别不固定 | “买菜”可能归到餐饮或购物 |
 | 无统计 | 不能查月度、占比、趋势 |
 | 历史无限增长 | 长会话 token 持续膨胀 |
+| 14 条 legacy 记录 | 无 request_id/model，无法计价 |
+| `text-embedding-v3` 单价未配置 | embedding 成本按 0 计，影响极小 |
+| 语义缓存无清理任务 | 过期行不会物理删除，表会慢慢变大 |
+| 业务请求仍占 99% 成本 | 下一步优化空间在业务侧，但风险更高 |
 
 ---
 
-## 7. 下一步计划（第 11 步：性能与成本）
+## 7. 下一步计划
 
-| 顺序 | 任务 | 产出 | 预估 |
-|---|---|---|---|
-| 1 | **成本核算**：读 `request_log` 算 token 成本，分闲聊/查询/回忆三类 | 真实成本数字 | 半天 |
-| 2 | **语义缓存**：pgvector 建 `semantic_cache` 表，相似度 >0.95 命中直接返回（写操作不缓存） | 命中率 + 延迟下降数据 | 1 天 |
-| 3 | **模型路由**：闲聊走 qwen-turbo，复杂走 qwen-max | 两档比例 + 成本节省 | 半天 |
-| 4 | **Ollama 本地模型**（可选）：拉 qwen2.5:3b 对比工具调用准确率 | “为什么不自部署”的结论 | 1 天 |
-| 5 | 第 12 步 | 只读概念，不动手 | 1 小时 |
+### 主线（12 步已完成）
 
-### 第 11 步之后可选的优化
-- 前端聊天界面（HTML + fetch 流式）
-- 用户体系与账本隔离
-- 账目修改/删除工具
-- 月度统计与报表
-- LangGraph 版接入写入工具 + interrupt 确认
+1. **产品化**：前端聊天界面、用户体系、账本隔离、账目改删、月度统计
+2. **工程化**：pytest 覆盖、结构化日志、指标、CI/CD、安全
+3. **技能扩展**：`receipt-entry`、`category-normalizer`，技能加载器缓存
+
+### 学习路线（课程之后）
+
+1. 测试与质量：pytest、集成测试、评测集版本化
+2. 可观测性：结构化日志、指标、追踪、告警
+3. 产品化：认证、多用户、账本隔离、前端
+4. Agent 进阶：技能库、MCP、可靠性、成本预算
+5. 可选：Ollama 本地模型、LoRA/多模态动手
+
+### 可选优化（按优先级）
+
+1. 给 `cost_report.py` 加时间过滤，做干净的路由前后 A/B
+2. 业务请求优化：意图明确时强制指定工具，再评估能否用便宜模型生成最终回答（必须先验证参数准确率）
+3. 缓存过期清理任务
+4. 把清缓存挪进 `add_expense_tool`，只在真正写入后清
+5. 命中缓存时跳过回答 embedding，本地可再省约 112ms
+6. 意图分类器 `max_tokens` 从 50 降到 20，减少输出 token
+7. 前端聊天界面（HTML + fetch 流式）
+8. 用户体系与账本隔离
+9. 账目修改/删除工具
+10. 月度统计与报表
 
 ---
 
@@ -142,11 +253,28 @@ uv run uvicorn my_first_api.main:app --reload
 
 # 迁移
 uv run alembic revision --autogenerate -m "说明"
-uv run alembic upgrade head --sql    # 先预览 SQL
+uv run alembic upgrade 上一个版本:head --sql   # 先预览 SQL
 uv run alembic upgrade head
+uv run alembic current
 
 # 代码检查
 uv run ruff check src
+
+# 成本报表
+uv run python scripts/cost_report.py
+
+# 意图分类测试
+uv run python scripts/demo_intent.py
+
+# 技能测试（先启动服务）
+# 新建会话发：帮我出这个月的消费报告
+
+# 意图分类测试
+uv run python scripts/demo_intent.py
+
+# 模型路由 / 质量对比
+uv run python scripts/demo_model_route.py
+uv run python scripts/demo_model_quality.py
 
 # SSH 隧道
 ssh -L 15432:127.0.0.1:5432 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 用户@服务器
@@ -159,17 +287,43 @@ docker compose logs -f --tail=100 app
 docker compose logs --tail=300 app | grep -E "第[0-9]+轮|首字|ERROR"
 ```
 
+常用 SQL：
+
+```sql
+-- 某个会话的调用明细
+SELECT request_id, round_no, call_type, model, tool_names,
+       prompt_token, completion_token, cached_token, total_ms
+FROM request_log
+WHERE conversation_id = 你的会话id
+ORDER BY id DESC
+LIMIT 20;
+
+-- 某个会话的语义缓存
+SELECT id, conversation_id, query, hit_count, created_at
+FROM semantic_cache
+WHERE conversation_id = 你的会话id;
+
+-- 清空语义缓存
+DELETE FROM semantic_cache;
+```
+
 ---
 
 ## 9. 新对话怎么开始
 
 把本文档发给 AI，然后说：
 
-> 这是我的项目交接文档，请先读一遍。我接下来想做第 11 步的成本核算。
+> 这是我的项目交接文档，请先读一遍。我接下来想做产品化：前端聊天界面。
 
 或：
 
-> 读一下交接文档，帮我继续优化记账助手，优先补前端。
+> 读一下交接文档，帮我继续优化业务请求的模型路由。
+
+如果服务起不来，先检查：
+
+1. SSH 隧道是否在监听 `127.0.0.1:15432`
+2. 服务器上的 PostgreSQL 容器是否 `Up`
+3. `uv run alembic current` 是否是最新 head
 
 ---
 

@@ -27,6 +27,7 @@ from .semantic_cache import (
     mark_hit,
     save_cache,
 )
+from .skills import list_skills
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -42,11 +43,25 @@ TZ = ZoneInfo("Asia/Shanghai")
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
-def load_history(db: Session, conversation_id: int, limit: int = 20) -> list[dict]:
+def load_history(db: Session, conversation_id: int, limit: int = 20,include_skills: bool = True,) -> list[dict]:
     """取最近 limit 条消息，按时间正序，转成 API 需要的格式。"""
-    # 日期每次请求现取，不能写死在 SYSTEM_PROMPT 里
     now = datetime.now(TZ)
-    system = f"{SYSTEM_PROMPT}\n今天是 {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]}。"
+    skill_section = ""
+    if include_skills:
+        skills = list_skills()
+        skill_lines = "\n".join(
+            f"- {s['name']}: {s['description']}" for s in skills
+        )
+        if skill_lines:
+            skill_section = (
+                f"可用技能：\n{skill_lines}\n"
+                "涉及月度报告、分类统计、趋势对比时，"
+                "先调用 read_skill 读取对应技能，再按技能步骤执行。"
+            )
+    system = (
+        f"{SYSTEM_PROMPT}\n今天是 {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]}。"
+        f"{skill_section}"
+    )
     stmt = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
@@ -198,7 +213,7 @@ async def event_stream(
                 except Exception:
                     logger.exception("查询语义缓存失败，继续正常流程")
             user_msg = save_message(db, conversation_id, "user", prompt, prompt_vec)
-            history = load_history(db, conversation_id, 10)
+            history = load_history(db, conversation_id, 10,include_skills = intent != "chat")
         except Exception:
             logger.exception("准备对话上下文失败")
             db.rollback()
@@ -320,8 +335,8 @@ async def event_stream(
                     used_tools.update(
                         t.strip() for t in log["tool_names"].split(",") if t.strip()
                     )
-                if intent != "chat" and not used_tools:
-                    logger.warning("业务意图但未调用工具：intent=%s message=%s", intent, prompt)
+            if intent != "chat" and not used_tools:
+                logger.warning("业务意图但未调用工具：intent=%s message=%s", intent, prompt)
             try:
                 if "add_expense" in used_tools:
                    cleared = clear_conversation_cache(db,conversation_id)

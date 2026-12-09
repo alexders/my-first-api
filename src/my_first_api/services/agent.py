@@ -16,6 +16,7 @@ from ..llm import get_llm_client
 from ..models import Expense, Message
 from .embedding import embed_text
 from .expenses import format_expense, query_expense
+from .skills import read_skill
 
 logger= logging.getLogger(__name__)
 settings =get_settings()
@@ -118,6 +119,27 @@ TOOLS = [
                     },
                 },
                 "required": ["spent_at", "amount", "category"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_skill",
+            "description": (
+                "读取指定技能的完整操作说明。"
+                "只在用户明确要求月度报告、汇总、趋势对比等技能场景时调用；"
+                "单笔查询、记账、闲聊不要调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "技能名，例如 monthly-expense-report",
+                    }
+                },
+                "required": ["name"],
             },
         },
     },
@@ -389,10 +411,14 @@ async def agent_stream(
                         category=args.get("category",""),
                         note=args.get("note"),
                     )
+                elif name == "read_skill":
+                    result = read_skill(args.get("name", ""))
                 else:
                     result = f"未知工具：{name}"
-
-            logger.info("[第%d轮] %s(%s) → %s", round_no, name, args, result[:50])
+            if name == "read_skill":
+                logger.info("[第%d轮] read_skill(%s) → 已加载技能", round_no, args.get("name"))
+            else:
+                logger.info("[第%d轮] %s(%s) → %s", round_no, name, args, result[:50])
             messages.append(
                 {
                     "role": "tool",
