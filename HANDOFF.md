@@ -305,11 +305,17 @@ uv run python scripts/cost_report.py
 uv run python scripts/demo_model_route.py
 uv run python scripts/demo_model_quality.py
 
+# 提交并推送到两个远程（默认分支是 master）
+git add -A
+git commit -m "说明"
+git push origin master
+git push gitee master
+
 # SSH 隧道
 ssh -L 15432:127.0.0.1:5432 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 用户@服务器
 
 # 服务器部署
-cd ~/my-first-api && git pull gitee main && docker compose up -d --build
+cd ~/my-first-api && git pull gitee master && docker compose up -d --build
 
 # 看日志
 docker compose logs -f --tail=100 app
