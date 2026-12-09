@@ -26,9 +26,8 @@ target_metadata = Base.metadata
 
 def include_object(object, name, type_, reflected, compare_to):
     """排除 LangGraph 自己管理的 checkpoint 表，避免 autogenerate 生成 drop_table。"""
-    if type_ == "table" and name.startswith("checkpoint"):
-        return False
-    return True
+    return not (type_ == "table" and name.startswith("checkpoint"))
+
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

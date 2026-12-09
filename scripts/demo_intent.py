@@ -5,6 +5,7 @@
 import asyncio
 
 from my_first_api.services.intent import classify_intent
+
 CASES = [
     ("你好", "chat"),
     ("今天心情不太好", "chat"),
