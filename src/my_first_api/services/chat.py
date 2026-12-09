@@ -172,6 +172,25 @@ def _build_intent_log(
     }
 
 
+def _build_error_log(
+    request_id: str, conversation_id: int, request_started: float
+) -> dict:
+    """记录一次失败的请求，便于统计错误率。"""
+    return {
+        "request_id": request_id,
+        "conversation_id": conversation_id,
+        "round_no": None,
+        "call_type": "error",
+        "model": None,
+        "tool_names": None,
+        "prompt_token": 0,
+        "completion_token": 0,
+        "cached_token": 0,
+        "ttft_ms": None,
+        "total_ms": round((time.perf_counter() - request_started) * 1000),
+    }
+
+
 async def event_stream(
     conversation_id: int,
     prompt: str,
@@ -179,7 +198,8 @@ async def event_stream(
     session_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncGenerator[str, None]:
     """流式输出，同时把这一轮的问答存进数据库。"""
-    started = time.perf_counter()
+    request_started = time.perf_counter()
+    started = request_started
     client = client or get_llm_client()
     db = session_factory()
     request_id = str(uuid.uuid4())
@@ -227,6 +247,7 @@ async def event_stream(
         except Exception:
             logger.exception("准备对话上下文失败")
             db.rollback()
+            call_logs.append(_build_error_log(request_id, conversation_id, request_started))
             yield "event: error\ndata: 服务准备失败，请重试\n\n"
             return
 
@@ -254,6 +275,9 @@ async def event_stream(
             except Exception:
                 logger.exception("保存缓存回答失败")
                 db.rollback()
+                call_logs.append(
+                    _build_error_log(request_id, conversation_id, request_started)
+                )
                 yield "event: error\ndata: 回答已生成但保存失败\n\n"
                 return
             try:
@@ -311,6 +335,7 @@ async def event_stream(
                 yield f"data: {piece.replace(chr(10), ' ')}\n\n"
         except Exception:
             logger.exception("调用模型失败")
+            call_logs.append(_build_error_log(request_id, conversation_id, request_started))
             yield "event: error\ndata: 模型调用失败\n\n"
             return
         total_ms = (time.perf_counter() - started) * 1000
@@ -370,6 +395,7 @@ async def event_stream(
         except Exception:
             logger.exception("保存回复失败")
             db.rollback()
+            call_logs.append(_build_error_log(request_id, conversation_id, request_started))
             yield "event: error\ndata: 回答已生成但保存失败\n\n"
             return
         # # ── 阶段 4：记录指标 ──

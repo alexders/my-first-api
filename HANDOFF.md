@@ -123,6 +123,7 @@
 - `demo_langgraph_mcp.py` / `mcp_server.py`
 - `demo_expense_query.py` / `demo_dedup_expense.py`
 - `export_eval_candidates.py`：从 `messages` 表导出真实提问，去重后作为评测集候选，标签需人工标注
+- `metrics_report.py`：从 `request_log` 汇总延迟分位、缓存命中率、成本与按天趋势
 
 ### 3.7 Skills（`services/skills.py` + `skills/`）
 
@@ -149,6 +150,15 @@
 - 在线评测用例存放在 `test/golden_set.json`（真实日志导出 + 人工标注），由 `test_intent_eval.py` 读取；有未标注的 `expected` 会直接失败
 - 单独统计「业务 → 闲聊」危险误判，必须为 0；换模型或改提示词后必须重跑
 - ⚠️ 当前候选集来自自己测试时的输入，且标注时见过 `suggested`，只能当回归集，不能当盲测集
+
+### 3.9 可观测性（`scripts/metrics_report.py`）
+
+- 从 `request_log` 汇总：请求量、单次调用延迟分位（P50/P95）、端到端延迟、缓存命中率、按模型成本、按天趋势
+- 依赖 PostgreSQL 的 `percentile_cont`，本地需先起 SSH 隧道
+- 端到端延迟用同 `request_id` 的 `SUM(total_ms)` 近似：日志在 `finally` 里批量插入，`created_at` 时间差不可用
+- `cache_hit` 行不参与延迟分位，否则它的整次请求耗时会拉高 P95
+- 总览会提示缺少 intent 记录的历史请求，提醒跨版本比较延迟会失真
+- ⚠️ 失败请求没有入库，错误率暂时算不出来（下一步要补 `call_type='error'`）
 
 ---
 

@@ -28,6 +28,11 @@ def tool_call(name: str, arguments: dict) -> tuple:
     return ("tool", name, arguments)
 
 
+def error_reply(message: str = "模型调用失败") -> tuple:
+    """模拟一次失败的模型调用，用于测试异常分支。"""
+    return ("raise", message)
+
+
 def _usage(prompt_tokens: int = 100, completion_tokens: int = 20, cached: int = 0):
     return SimpleNamespace(
         prompt_tokens=prompt_tokens,
@@ -111,6 +116,8 @@ class FakeCompletions:
             )
             self.client.tool_seq += 1
             return _stream([frame, _tail()])
+        if kind == "raise":
+            raise RuntimeError(spec[1])
         raise AssertionError(f"未知的预设类型：{kind}")
 
 

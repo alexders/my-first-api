@@ -4,7 +4,7 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 
-from fakes import FakeClient, intent_reply, text_reply, tool_call
+from fakes import FakeClient, error_reply, intent_reply, text_reply, tool_call
 from sqlalchemy import select
 
 import my_first_api.services.chat as chat_module
@@ -305,5 +305,35 @@ def test_query_uses_business_model_and_tools(session_factory):
         ]
         assert len(tool_logs) == 1
         assert tool_logs[0].tool_names == "query_expenses"
+    finally:
+        db.close()
+
+
+def test_llm_failure_is_logged_as_error(session_factory):
+    conversation_id = _new_conversation(session_factory)
+    client = FakeClient([intent_reply("query"), error_reply()])
+
+    chunks = asyncio.run(
+        _drain(
+            event_stream(
+                conversation_id,
+                "昨天花了多少钱",
+                client,
+                session_factory=session_factory,
+            )
+        )
+    )
+
+    assert "event: error" in "".join(chunks)
+
+    db = session_factory()
+    try:
+        errors = [
+            log
+            for log in db.scalars(select(RequestLog)).all()
+            if log.call_type == "error"
+        ]
+        assert len(errors) == 1
+        assert errors[0].request_id
     finally:
         db.close()
