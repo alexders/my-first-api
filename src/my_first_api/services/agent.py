@@ -30,10 +30,12 @@ TOOLS = [
         "function": {
             "name": "search_memory",
             "description": (
-                "搜索历史对话原文。用户问'我之前说过什么''当初是怎么说的'"
-                "这类回忆原话的问题时用。不要用来查金额、统计、日期。"
-                "每次调用本工具都必须带 date_from 和 date_to。"
-                "用户提到'昨天''今天''上周'时，按系统提示里的今天日期换算出对应日期范围。"
+                "搜索历史对话原文。只用于用户明确询问'我之前说过什么'"
+                "'当初是怎么说的'这类回忆原话的问题。"
+                "不要用于查金额、统计、安排日程、做计划、给建议或闲聊。"
+                "即使用户提到日期，只要不是在回忆过去说过的话，也不要调用。"
+                "每次调用都必须带 date_from 和 date_to，"
+                "按系统提示里的今天日期换算成具体日期。"
             ),
             "parameters": {
                 "type": "object",
@@ -255,25 +257,34 @@ async def agent_stream(
     usage_holder:dict |None =None,
     request_id: str | None = None,
     call_logs: list[dict] | None = None,
+    model: str | None = None,
+    use_tools: bool = True,
 ) ->AsyncGenerator[str | None]:
     """流式 ReAct：模型自己决定调工具还是直接回答。"""
     client = client or get_llm_client()
-
+    call_model = model or settings.llm_model
     for round_no in range(1,MAX_ROUNDS+1):
         tool_buf :dict[int,dict]={}
         round_started = perf_counter()
         round_first_token_at: float | None = None
         round_usage = None
         got_content =False
-
-        stream = await  client.chat.completions.create(
-            model= settings.llm_model,
-            messages =messages,
-            tools=TOOLS,
-            tool_choice= "auto",
-            stream =True,
-            stream_options= { "include_usage":True},
-        )
+        if use_tools:
+            stream = await client.chat.completions.create(
+                model=call_model,
+                messages=messages,
+                tools=TOOLS,
+                tool_choice="auto",
+                stream=True,
+                stream_options={"include_usage": True},
+            )
+        else:
+            stream = await  client.chat.completions.create(
+                model= call_model ,
+                messages =messages,
+                stream =True,
+                stream_options= { "include_usage":True},
+            )
         async  for chunk in stream:
             if chunk.usage:
                 round_usage = chunk.usage
@@ -318,7 +329,7 @@ async def agent_stream(
                 "cached_token": cached,
                 "ttft_ms": int((round_first_token_at - round_started) * 1000) if round_first_token_at else None,
                 "total_ms": int((perf_counter() - round_started) * 1000),
-                "model": settings.llm_model,
+                "model": call_model,
             })
 
 

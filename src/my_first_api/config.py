@@ -12,7 +12,7 @@ class Config(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     llm_model: str = "qwen4-max"
-
+    router_model: str = "qwen4-35b-a3b"
     # env_file
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"

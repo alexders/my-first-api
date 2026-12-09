@@ -20,6 +20,7 @@ from ..models import Conversation, Message, RequestLog
 from ..schemas import ConversationCreate
 from .agent import agent_stream
 from .embedding import EMBED_MODEL, embed_text
+from .intent import classify_intent
 from .semantic_cache import (
     clear_conversation_cache,
     find_cached_answer,
@@ -33,6 +34,8 @@ SYSTEM_PROMPT = (
     "你是一个简洁的中文助手，回答控制在 100 字以内。"
     "不要因为历史消息里出现过账目就重复记账；"
     "只有用户当前消息明确要求记账时才调用 add_expense。"
+    "你没有日历或日程工具，无法查看、创建或修改日程；"
+    "用户让你安排时间、做计划或给建议时，直接回答或追问信息，不要调用 search_memory。"
 )
 # 容器默认时区是 UTC，必须显式指定，否则早上 8 点前算出来的"今天"是昨天
 TZ = ZoneInfo("Asia/Shanghai")
@@ -126,7 +129,28 @@ def _build_embedding_log(
         "ttft_ms": None,
         "total_ms": round(elapsed_ms),
     }
-
+def _build_intent_log(
+    request_id: str,
+    conversation_id: int,
+    usage_holder: dict,
+    elapsed_ms: float,
+) -> dict | None:
+    usage = usage_holder.get("usage")
+    if not usage:
+        return None
+    return {
+        "request_id": request_id,
+        "conversation_id": conversation_id,
+        "round_no": None,
+        "call_type": "intent",
+        "model": settings.router_model,
+        "tool_names": None,
+        "prompt_token": usage.prompt_tokens,
+        "completion_token": usage.completion_tokens,
+        "cached_token": 0,
+        "ttft_ms": None,
+        "total_ms": round(elapsed_ms),
+    }
 
 async def event_stream(
     conversation_id: int, prompt: str, client: AsyncOpenAI | None = None
@@ -150,6 +174,15 @@ async def event_stream(
                 prompt_usage,
                 (time.perf_counter() -embed_started)*1000
             )
+            intent_usage: dict = {}
+            intent_started = time.perf_counter()
+            intent = await classify_intent(prompt, client, intent_usage)
+            row = _build_intent_log(
+                request_id,
+                conversation_id,
+                intent_usage,
+                (time.perf_counter() - intent_started) * 1000,
+            )
             if row:
                 call_logs.append(row)
             # 先检索（此时当前消息还没入库，不会检索到自己）
@@ -159,9 +192,9 @@ async def event_stream(
             #     else []
             # )
             cache_row = None
-            if prompt_vec:
+            if intent == "chat" and prompt_vec:
                 try:
-                    cache_row =find_cached_answer(db, conversation_id, prompt_vec)
+                    cache_row = find_cached_answer(db, conversation_id, prompt_vec)
                 except Exception:
                     logger.exception("查询语义缓存失败，继续正常流程")
             user_msg = save_message(db, conversation_id, "user", prompt, prompt_vec)
@@ -228,6 +261,8 @@ async def event_stream(
         usage_holder: dict = {}
         started = time.perf_counter()
         first_token_at: float | None = None
+        use_tools = intent != "chat"
+        model = settings.llm_model if use_tools else settings.router_model
         try:
             # async for piece in llm_stream(history, client, usage_holder):
             async for piece in agent_stream(
@@ -237,7 +272,9 @@ async def event_stream(
                     client=client,
                     usage_holder=usage_holder,
                     request_id=request_id,
-                    call_logs =call_logs
+                    call_logs =call_logs,
+                    model=model,
+                    use_tools=use_tools,
             ):
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
@@ -283,11 +320,13 @@ async def event_stream(
                     used_tools.update(
                         t.strip() for t in log["tool_names"].split(",") if t.strip()
                     )
+                if intent != "chat" and not used_tools:
+                    logger.warning("业务意图但未调用工具：intent=%s message=%s", intent, prompt)
             try:
                 if "add_expense" in used_tools:
                    cleared = clear_conversation_cache(db,conversation_id)
                    logger.info("会话 %s 发生写操作，清空缓存 %d 条", conversation_id, cleared)
-                elif not  used_tools and prompt_vec:
+                elif intent == "chat" and not used_tools and prompt_vec:
                     save_cache(db,conversation_id,prompt,prompt_vec,reply)
                     logger.info("会话 %s 写入语义缓存", conversation_id)
             except Exception:
