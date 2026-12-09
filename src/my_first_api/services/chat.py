@@ -6,7 +6,7 @@
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -173,12 +173,15 @@ def _build_intent_log(
 
 
 async def event_stream(
-    conversation_id: int, prompt: str, client: AsyncOpenAI | None = None
+    conversation_id: int,
+    prompt: str,
+    client: AsyncOpenAI | None = None,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncGenerator[str, None]:
     """流式输出，同时把这一轮的问答存进数据库。"""
     started = time.perf_counter()
     client = client or get_llm_client()
-    db = SessionLocal()
+    db = session_factory()
     request_id = str(uuid.uuid4())
     call_logs: list[dict] = []
     try:
@@ -299,6 +302,7 @@ async def event_stream(
                 call_logs=call_logs,
                 model=model,
                 use_tools=use_tools,
+                session_factory=session_factory,
             ):
                 if first_token_at is None:
                     first_token_at = time.perf_counter()

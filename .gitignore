@@ -9,3 +9,5 @@ wheels/
 # Virtual environments
 .venv
 .env
+# .gitignore 里加一行
+test/eval_candidates.json

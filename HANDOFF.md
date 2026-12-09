@@ -122,6 +122,7 @@
 - `demo_langgraph.py` / `demo_interrupt.py` / `demo_interrupt_pg.py`
 - `demo_langgraph_mcp.py` / `mcp_server.py`
 - `demo_expense_query.py` / `demo_dedup_expense.py`
+- `export_eval_candidates.py`：从 `messages` 表导出真实提问，去重后作为评测集候选，标签需人工标注
 
 ### 3.7 Skills（`services/skills.py` + `skills/`）
 
@@ -131,6 +132,23 @@
 - `read_skill(name)`：命中时读取正文，白名单校验，去掉 frontmatter
 - 首个技能：`monthly-expense-report`，流程为 read_skill → query_expenses → 按模板输出
 - 实测报告请求：3 轮 qwen4-max，约 2.9 分，7.4 秒
+
+### 3.8 测试与评测（`test/`）
+
+两层分工，互不替代：
+
+| 层 | 位置 | 覆盖 | 触发 | 成本 |
+|---|---|---|---|---|
+| 离线集成测试 | `test/test_chat_flow.py` | 各类场景的代码决策 | 每次 `pytest` | 0，约 0.15 秒 |
+| 在线评测 | `test/test_intent_eval.py` | 意图分类准确率 | `RUN_LLM_TESTS=1` 手动 | 约 0.3 分/轮 |
+
+- `test/fakes.py`：FakeClient 按脚本依次返回意图 JSON / 带 tool_calls 的流式分片 / 文本，并记录每次 `create` 的参数（用于断言有没有传 tools、用了哪个模型）
+- `services/chat.py` 与 `services/agent.py` 增加 `session_factory` 参数：生产默认 `SessionLocal`，测试注入 SQLite 会话工厂，业务行为不变
+- 离线用例覆盖：闲聊走 router_model 且写缓存、查账走 llm_model 且工具结果回灌、写操作清缓存、重复记账判重、报告 read_skill → query_expenses
+- 测试用 SQLite 内存库：`Vector` 列可读写，但 `<=>` 不可用，缓存命中路径用 `monkeypatch` 声明未命中
+- 在线评测用例存放在 `test/golden_set.json`（真实日志导出 + 人工标注），由 `test_intent_eval.py` 读取；有未标注的 `expected` 会直接失败
+- 单独统计「业务 → 闲聊」危险误判，必须为 0；换模型或改提示词后必须重跑
+- ⚠️ 当前候选集来自自己测试时的输入，且标注时见过 `suggested`，只能当回归集，不能当盲测集
 
 ---
 
@@ -190,6 +208,7 @@
 - ✅ 意图分类器 17/17，危险误判 0
 - ✅ 闲聊成本约 0.02 分/次，业务请求约 1.1~1.4 分/次
 - ✅ Skills 最小实现：monthly-expense-report 已跑通
+- ✅ 测试体系：离线集成测试 5 条（零成本、秒级）+ 在线意图评测 17 条（按需手动跑）
 - ⚠️ 报告请求约 2.9 分/次，3 轮 qwen4-max
 - ⚠️ 本地直连生产库（同一套数据）
 - ⚠️ 测试数据污染：会话 14~20 有测试消息和账目
@@ -217,7 +236,7 @@
 ### 主线（12 步已完成）
 
 1. **产品化**：前端聊天界面、用户体系、账本隔离、账目改删、月度统计
-2. **工程化**：pytest 覆盖、结构化日志、指标、CI/CD、安全
+2. **工程化**：pytest 覆盖（已落地，见 3.8）、结构化日志、指标、CI/CD、安全
 3. **技能扩展**：`receipt-entry`、`category-normalizer`，技能加载器缓存
 
 ### 学习路线（课程之后）
@@ -260,17 +279,17 @@ uv run alembic current
 # 代码检查
 uv run ruff check src
 
+# 离线测试（零成本，每次改代码都跑）
+uv run pytest -q
+
+# 在线评测（真调模型，换模型/改提示词后跑）
+$env:RUN_LLM_TESTS="1"; uv run pytest -q test/test_intent_eval.py -s
+
 # 成本报表
 uv run python scripts/cost_report.py
 
-# 意图分类测试
-uv run python scripts/demo_intent.py
-
 # 技能测试（先启动服务）
 # 新建会话发：帮我出这个月的消费报告
-
-# 意图分类测试
-uv run python scripts/demo_intent.py
 
 # 模型路由 / 质量对比
 uv run python scripts/demo_model_route.py

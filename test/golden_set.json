@@ -1,0 +1,127 @@
+[
+  {
+    "message": "帮我出这个月的消费报告",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "你好",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "昨天午饭多少钱",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "今天午饭花了 32 元",
+    "expected": "write",
+    "source": "log"
+  },
+  {
+    "message": "我之前说过什么关于晚饭的事",
+    "expected": "recall",
+    "source": "log"
+  },
+  {
+    "message": "帮我安排一下明天的时间",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "昨天吃饭花了多少钱",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "hello",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "在吗",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "早上好",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "嗨，你好呀",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "今天天气怎么样",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "今天午饭花了 25 元",
+    "expected": "write",
+    "source": "log"
+  },
+  {
+    "message": "打车花了 18 元",
+    "expected": "write",
+    "source": "log"
+  },
+  {
+    "message": "我上次提到的那家店叫什么",
+    "expected": "recall",
+    "source": "log"
+  },
+  {
+    "message": "这个月交通花了多少",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "我昨天中午吃饭花了多少钱",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "我刚才说了什么",
+    "expected": "recall",
+    "source": "log"
+  },
+  {
+    "message": "我这个月吃饭一共花了多少",
+    "expected": "query",
+    "source": "log"
+  },
+  {
+    "message": "今天吃饭花了20元",
+    "expected": "write",
+    "source": "log"
+  },
+  {
+    "message": "你好，我要下班了",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "我发起了几轮对话",
+    "expected": "unknown",
+    "source": "log"
+  },
+  {
+    "message": "我昨天中午吃饭花了45块",
+    "expected": "write",
+    "source": "log"
+  },
+  {
+    "message": "什么是llm",
+    "expected": "chat",
+    "source": "log"
+  },
+  {
+    "message": "什么是RAG",
+    "expected": "chat",
+    "source": "log"
+  }
+]

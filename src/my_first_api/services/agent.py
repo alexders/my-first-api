@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from time import perf_counter
@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from openai import AsyncOpenAI
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import SessionLocal
@@ -153,13 +154,14 @@ async def search_memory(
     exclude_id: int | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> str:
     """检索历史，排除当前这条消息；可按日期范围过滤"""
     client = get_llm_client()
     vec = await embed_text(query, client)
     if not vec:
         return "检索失败：无法生成查询向量"
-    db = SessionLocal()
+    db = session_factory()
     try:
         stmt = (
             select(Message)
@@ -200,10 +202,14 @@ async def search_memory(
 
 
 async def query_expense_tool(
-    conversation_id: int, date_from: str, date_to: str, category: str | None = None
+    conversation_id: int,
+    date_from: str,
+    date_to: str,
+    category: str | None = None,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> str:
     """按日期精确查询支出账目，失败返回错误信息。"""
-    db = SessionLocal()
+    db = session_factory()
     try:
         rows = query_expense(
             db,
@@ -226,9 +232,10 @@ async def add_expense_tool(
     amount: float,
     category: str,
     note: str | None = None,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> str:
     """写入一条支出记录，失败返回错误信息。"""
-    db = SessionLocal()
+    db = session_factory()
     try:
         value = Decimal(str(amount))  # 用 str 中转，避免 float 精度误差
 
@@ -284,6 +291,7 @@ async def agent_stream(
     call_logs: list[dict] | None = None,
     model: str | None = None,
     use_tools: bool = True,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncGenerator[str | None]:
     """流式 ReAct：模型自己决定调工具还是直接回答。"""
     client = client or get_llm_client()
@@ -400,6 +408,7 @@ async def agent_stream(
                         exclude_id=exclude_id,
                         date_from=args.get("date_from"),
                         date_to=args.get("date_to"),
+                        session_factory=session_factory,
                     )
                 elif name == "query_expenses":
                     result = await query_expense_tool(
@@ -407,6 +416,7 @@ async def agent_stream(
                         date_from=args.get("date_from", ""),
                         date_to=args.get("date_to", ""),
                         category=args.get("category"),
+                        session_factory=session_factory,
                     )
                 elif name == "add_expense":
                     result = await add_expense_tool(
@@ -415,6 +425,7 @@ async def agent_stream(
                         amount=args.get("amount", 0),
                         category=args.get("category", ""),
                         note=args.get("note"),
+                        session_factory=session_factory,
                     )
                 elif name == "read_skill":
                     result = read_skill(args.get("name", ""))

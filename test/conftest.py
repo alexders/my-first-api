@@ -1,5 +1,7 @@
 """pytest 全局配置：为测试提供独立的内存数据库和 TestClient。"""
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -43,3 +45,21 @@ def client():
         yield TestClient(app)  # 不加 with，不触发 lifespan
     finally:
         Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture()
+def session_factory():
+    """集成测试用：建好表后返回测试库的会话工厂，结束后清表。
+
+    服务层函数已经支持 session_factory 参数，测试把它传进去，
+    这样 event_stream 和各工具都不会碰到生产库。
+    """
+    Base.metadata.create_all(bind=test_engine)
+    try:
+        yield TestingSessionLocal
+    finally:
+        Base.metadata.drop_all(bind=test_engine)
+
+@pytest.fixture(autouse=True)
+def _quiet_sqlalchemy():
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
