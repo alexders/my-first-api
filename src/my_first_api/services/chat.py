@@ -2,6 +2,7 @@
 
 以后接真模型时，只改这一层，路由层不用动。
 """
+
 import logging
 import time
 import uuid
@@ -43,15 +44,18 @@ TZ = ZoneInfo("Asia/Shanghai")
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
-def load_history(db: Session, conversation_id: int, limit: int = 20,include_skills: bool = True,) -> list[dict]:
+def load_history(
+    db: Session,
+    conversation_id: int,
+    limit: int = 20,
+    include_skills: bool = True,
+) -> list[dict]:
     """取最近 limit 条消息，按时间正序，转成 API 需要的格式。"""
     now = datetime.now(TZ)
     skill_section = ""
     if include_skills:
         skills = list_skills()
-        skill_lines = "\n".join(
-            f"- {s['name']}: {s['description']}" for s in skills
-        )
+        skill_lines = "\n".join(f"- {s['name']}: {s['description']}" for s in skills)
         if skill_lines:
             skill_section = (
                 f"可用技能：\n{skill_lines}\n"
@@ -121,14 +125,12 @@ def save_message(
     db.refresh(message)
     return message
 
+
 def _build_embedding_log(
-        request_id : str,
-        conversation_id:int,
-        usage_holder:dict,
-        elapsed_ms:float
+    request_id: str, conversation_id: int, usage_holder: dict, elapsed_ms: float
 ) -> dict | None:
     """把一次 embedding 调用组装成 request_log 的一行。没拿到 usage 就不记。"""
-    usage = usage_holder.get('usage')
+    usage = usage_holder.get("usage")
     if not usage:
         return None
     return {
@@ -144,6 +146,8 @@ def _build_embedding_log(
         "ttft_ms": None,
         "total_ms": round(elapsed_ms),
     }
+
+
 def _build_intent_log(
     request_id: str,
     conversation_id: int,
@@ -167,6 +171,7 @@ def _build_intent_log(
         "total_ms": round(elapsed_ms),
     }
 
+
 async def event_stream(
     conversation_id: int, prompt: str, client: AsyncOpenAI | None = None
 ) -> AsyncGenerator[str, None]:
@@ -175,19 +180,19 @@ async def event_stream(
     client = client or get_llm_client()
     db = SessionLocal()
     request_id = str(uuid.uuid4())
-    call_logs : list[dict] =[]
+    call_logs: list[dict] = []
     try:
         # ── 阶段 1：准备上下文（失败就无法开口）──
         try:
-            prompt_usage:dict ={}
+            prompt_usage: dict = {}
             embed_started = time.perf_counter()
 
-            prompt_vec = await embed_text(prompt, client,prompt_usage)
+            prompt_vec = await embed_text(prompt, client, prompt_usage)
             row = _build_embedding_log(
                 request_id,
                 conversation_id,
                 prompt_usage,
-                (time.perf_counter() -embed_started)*1000
+                (time.perf_counter() - embed_started) * 1000,
             )
             intent_usage: dict = {}
             intent_started = time.perf_counter()
@@ -213,7 +218,9 @@ async def event_stream(
                 except Exception:
                     logger.exception("查询语义缓存失败，继续正常流程")
             user_msg = save_message(db, conversation_id, "user", prompt, prompt_vec)
-            history = load_history(db, conversation_id, 10,include_skills = intent != "chat")
+            history = load_history(
+                db, conversation_id, 10, include_skills=intent != "chat"
+            )
         except Exception:
             logger.exception("准备对话上下文失败")
             db.rollback()
@@ -227,7 +234,7 @@ async def event_stream(
         #     logger.info(f"拼接的prompt{history[0]['content']}")
         # ── 缓存命中：不调用模型 ──
         if cache_row is not None:
-            reply =cache_row.answer
+            reply = cache_row.answer
             try:
                 reply_usage: dict = {}
                 reply_start = time.perf_counter()
@@ -236,36 +243,38 @@ async def event_stream(
                     request_id,
                     conversation_id,
                     reply_usage,
-                    (time.perf_counter() - reply_start)*1000
+                    (time.perf_counter() - reply_start) * 1000,
                 )
                 if row:
                     call_logs.append(row)
                 save_message(db, conversation_id, "assistant", reply, reply_vec)
-            except  Exception:
+            except Exception:
                 logger.exception("保存缓存回答失败")
                 db.rollback()
                 yield "event: error\ndata: 回答已生成但保存失败\n\n"
                 return
             try:
-                mark_hit(db,cache_row)
+                mark_hit(db, cache_row)
             except Exception:
                 logger.exception("更新缓存命中次数失败")
                 db.rollback()
 
             total_ms = (time.perf_counter() - started) * 1000
-            call_logs.append({
-                "request_id": request_id,
-                "conversation_id": conversation_id,
-                "round_no": None,
-                "call_type": "cache_hit",
-                "model": "cache",
-                "tool_names": None,
-                "prompt_token": 0,
-                "completion_token": 0,
-                "cached_token": 0,
-                "ttft_ms": 0,
-                "total_ms": round(total_ms),
-            })
+            call_logs.append(
+                {
+                    "request_id": request_id,
+                    "conversation_id": conversation_id,
+                    "round_no": None,
+                    "call_type": "cache_hit",
+                    "model": "cache",
+                    "tool_names": None,
+                    "prompt_token": 0,
+                    "completion_token": 0,
+                    "cached_token": 0,
+                    "ttft_ms": 0,
+                    "total_ms": round(total_ms),
+                }
+            )
             logger.info("会话 %s 命中语义缓存，跳过模型调用", conversation_id)
             yield f"data: {reply.replace(chr(10), ' ')}\n\n"
             yield "event: done\ndata: [DONE]\n\n"
@@ -281,15 +290,15 @@ async def event_stream(
         try:
             # async for piece in llm_stream(history, client, usage_holder):
             async for piece in agent_stream(
-                    history,
-                    conversation_id=conversation_id,
-                    exclude_id=user_msg.id,
-                    client=client,
-                    usage_holder=usage_holder,
-                    request_id=request_id,
-                    call_logs =call_logs,
-                    model=model,
-                    use_tools=use_tools,
+                history,
+                conversation_id=conversation_id,
+                exclude_id=user_msg.id,
+                client=client,
+                usage_holder=usage_holder,
+                request_id=request_id,
+                call_logs=call_logs,
+                model=model,
+                use_tools=use_tools,
             ):
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
@@ -316,37 +325,44 @@ async def event_stream(
         # ── 阶段 3：落库 ──
         reply = "".join(pieces)
         try:
-            reply_usage :dict = {}
-            reply_start  =time.perf_counter()
-            reply_vec = await embed_text(reply, client,reply_usage)
-            row =_build_embedding_log(
-               request_id,
+            reply_usage: dict = {}
+            reply_start = time.perf_counter()
+            reply_vec = await embed_text(reply, client, reply_usage)
+            row = _build_embedding_log(
+                request_id,
                 conversation_id,
                 reply_usage,
-                (time.perf_counter() - reply_start)*1000
+                (time.perf_counter() - reply_start) * 1000,
             )
             if row:
                 call_logs.append(row)
             save_message(db, conversation_id, "assistant", reply, reply_vec)
             # ── 维护语义缓存 ──
-            used_tools:set[str] = set()
+            used_tools: set[str] = set()
             for log in call_logs:
-                if log.get("call_type") == "llm_tool" and log.get("tool_names") is not None:
+                if (
+                    log.get("call_type") == "llm_tool"
+                    and log.get("tool_names") is not None
+                ):
                     used_tools.update(
                         t.strip() for t in log["tool_names"].split(",") if t.strip()
                     )
             if intent != "chat" and not used_tools:
-                logger.warning("业务意图但未调用工具：intent=%s message=%s", intent, prompt)
+                logger.warning(
+                    "业务意图但未调用工具：intent=%s message=%s", intent, prompt
+                )
             try:
                 if "add_expense" in used_tools:
-                   cleared = clear_conversation_cache(db,conversation_id)
-                   logger.info("会话 %s 发生写操作，清空缓存 %d 条", conversation_id, cleared)
+                    cleared = clear_conversation_cache(db, conversation_id)
+                    logger.info(
+                        "会话 %s 发生写操作，清空缓存 %d 条", conversation_id, cleared
+                    )
                 elif intent == "chat" and not used_tools and prompt_vec:
-                    save_cache(db,conversation_id,prompt,prompt_vec,reply)
+                    save_cache(db, conversation_id, prompt, prompt_vec, reply)
                     logger.info("会话 %s 写入语义缓存", conversation_id)
             except Exception:
-                    logger.exception("维护语义缓存失败")
-                    db.rollback()
+                logger.exception("维护语义缓存失败")
+                db.rollback()
         except Exception:
             logger.exception("保存回复失败")
             db.rollback()

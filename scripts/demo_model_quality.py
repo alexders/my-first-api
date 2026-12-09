@@ -24,9 +24,11 @@ CASES = [
     "帮我安排一下明天的时间",
 ]
 
+
 def build_system() -> str:
     now = datetime.now(TZ)
     return f"{SYSTEM_PROMPT}\n今天是 {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]}。"
+
 
 async def ask(model: str, message: str) -> None:
     client = get_llm_client()
@@ -55,11 +57,13 @@ async def ask(model: str, message: str) -> None:
     )
     print()
 
+
 async def main() -> None:
     for message in CASES:
         for model in MODELS:
             await ask(model, message)
         print("-" * 70)
+
 
 if __name__ == "__main__":
     asyncio.run(main())

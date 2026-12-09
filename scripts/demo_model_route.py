@@ -25,29 +25,31 @@ CASES = [
     "午饭 32",
 ]
 
+
 def build_system() -> str:
     now = datetime.now(TZ)
     return f"{SYSTEM_PROMPT}\n今天是 {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]}。"
 
-async def ask(model:str,messages:list[dict]) -> str:
+
+async def ask(model: str, messages: list[dict]) -> str:
     client = get_llm_client()
-    res = await  client.chat.completions.create(
+    res = await client.chat.completions.create(
         model=model,
         messages=messages,
         tools=TOOLS,
         tool_choice="auto",
         temperature=0,
     )
-    msg =res.choices[0].message
+    msg = res.choices[0].message
     if msg.tool_calls:
         calls = [
-            f"{tc.function.name}({tc.function.arguments})"
-            for tc in msg.tool_calls
+            f"{tc.function.name}({tc.function.arguments})" for tc in msg.tool_calls
         ]
         return "工具: " + "; ".join(calls)
     return "直接回答: " + (msg.content or "")[:40]
 
-async  def main() ->None:
+
+async def main() -> None:
     system = build_system()
 
     print("=" * 70)
@@ -56,10 +58,13 @@ async  def main() ->None:
 
     for message in CASES:
         for model in MODELS:
-            result = await ask(model,[
-                {"role": "system", "content": system},
-                {"role": "user", "content": message},
-            ])
+            result = await ask(
+                model,
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": message},
+                ],
+            )
             print(f"[{model}] {message} -> {result}")
         print("-" * 70)
     print("=" * 70)
@@ -74,5 +79,7 @@ async  def main() ->None:
     for model in MODELS:
         result = await ask(model, history)
         print(f"[{model}] 历史后有账目再问“你好” -> {result}")
+
+
 if __name__ == "__main__":
     asyncio.run(main())

@@ -28,6 +28,7 @@ CATEGORIES = [
     ("search_memory", "回忆"),
 ]
 
+
 def row_cost(row: RequestLog) -> float:
     """一次调用的成本：输入拆成命中/未命中两段，再加上输出。"""
     price = PRICES.get(row.model or "")
@@ -41,11 +42,13 @@ def row_cost(row: RequestLog) -> float:
         + (row.completion_token or 0) / 1_000_000 * price["output"]
     )
 
+
 def classify(tools: set[str]) -> str:
     for tool, name in CATEGORIES:
         if tool in tools:
             return name
     return "闲聊"
+
 
 def load_rows() -> list[RequestLog]:
     db = SessionLocal()
@@ -53,6 +56,7 @@ def load_rows() -> list[RequestLog]:
         return list(db.scalars(select(RequestLog).order_by(RequestLog.id)).all())
     finally:
         db.close()
+
 
 def build_requests(rows: list[RequestLog]) -> dict:
     """把同 request_id 的行聚成一次请求；legacy 行每行单独算。"""
@@ -93,6 +97,7 @@ def build_requests(rows: list[RequestLog]) -> dict:
         )
     return requests
 
+
 def main() -> None:
     rows = load_rows()
     if not rows:
@@ -122,7 +127,9 @@ def main() -> None:
     for cat, (count, cost) in sorted(
         by_cat.items(), key=lambda kv: kv[1][1], reverse=True
     ):
-        print(f"{cat:<6} 次数 {count:>3}  成本 {cost:.6f} 元  平均 {cost / count:.6f} 元")
+        print(
+            f"{cat:<6} 次数 {count:>3}  成本 {cost:.6f} 元  平均 {cost / count:.6f} 元"
+        )
 
     print("\n按模型（逐次调用）")
     print("-" * 64)
@@ -153,8 +160,7 @@ def main() -> None:
 
     print("\n数据质量")
     missing_new_model = sum(
-        1 for row in rows
-        if row.request_id is not None and row.model is None
+        1 for row in rows if row.request_id is not None and row.model is None
     )
     print(f"新格式但 model 为空的行：{missing_new_model}")
     print("-" * 64)
@@ -174,6 +180,7 @@ def main() -> None:
     print(f"含未知模型价的请求：{missing}")
     if PRICES["text-embedding-v3"]["input"] == 0:
         print("提示：text-embedding-v3 单价未配置，embedding 成本按 0 计")
+
 
 if __name__ == "__main__":
     main()

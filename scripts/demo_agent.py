@@ -34,7 +34,8 @@ TOOLS = [
     }
 ]
 
-async def search_memory(query:str) ->str:
+
+async def search_memory(query: str) -> str:
     """工具本体：检索历史对话。"""
     client = get_llm_client()
     vec = await embed_text(query, client)
@@ -50,21 +51,17 @@ async def search_memory(query:str) ->str:
     return "\n".join(f"- {m.content}" for m in rows)
 
 
-
-async def  run_agent(question:str) -> str:
+async def run_agent(question: str) -> str:
     """ReAct 循环：思考 → 调工具 → 观察 → 再思考。"""
-    settings =get_settings()
+    settings = get_settings()
     client = get_llm_client()
     message: list = [{"role": "user", "content": question}]
 
-    for round_no in range(1,MAX_ROUNDS+1):
-        response = await  client.chat.completions.create(
-            model= settings.llm_model,
-            messages =message,
-            tools=TOOLS,
-            tool_choice="auto"
+    for round_no in range(1, MAX_ROUNDS + 1):
+        response = await client.chat.completions.create(
+            model=settings.llm_model, messages=message, tools=TOOLS, tool_choice="auto"
         )
-        msg =response.choices[0].message
+        msg = response.choices[0].message
         # 没有工具调用 → 直接给出最终回答
         if not msg.tool_calls:
             return msg.content or "（模型没有返回内容）"
@@ -74,13 +71,13 @@ async def  run_agent(question:str) -> str:
         for call in msg.tool_calls:
             name = call.function.name
             try:
-                args =json.loads(call.function.arguments)
+                args = json.loads(call.function.arguments)
             except json.JSONDecodeError:
                 result = "参数解析失败，请按 schema 重新生成"
                 args = {}
             else:
                 if name == "search_memory":
-                    result =await  search_memory(args.get("query", ""))
+                    result = await search_memory(args.get("query", ""))
                 else:
                     result = f"未知工具：{name}"
 
@@ -96,9 +93,7 @@ async def  run_agent(question:str) -> str:
     return "超过最大轮数，未能得出结论"
 
 
-
-
-async def main() ->None:
+async def main() -> None:
     for question in ["我昨天中午吃饭花了多少钱", "你好"]:
         print(f"\n{'=' * 30}\n问题：{question}")
         answer = await run_agent(question)

@@ -1,4 +1,5 @@
 """LangGraph interrupt 跨进程示例：PostgresSaver + 人工确认。"""
+
 import asyncio
 import sys
 from typing import Annotated, TypedDict
@@ -18,36 +19,45 @@ settings = get_settings()
 
 THREAD_ID = "approve_pg"
 
+
 class State(TypedDict):
-    messages:Annotated[list, add_messages]
-    amount:int
+    messages: Annotated[list, add_messages]
+    amount: int
 
-def propose(state:State) -> dict:
+
+def propose(state: State) -> dict:
     """AI 提议：我要记这笔账。"""
-    return {"messages":[AIMessage(content=f"准备记录支出 {state['amount']} 元")]}
+    return {"messages": [AIMessage(content=f"准备记录支出 {state['amount']} 元")]}
 
 
-def confirm(state:State) -> dict:
+def confirm(state: State) -> dict:
     """暂停，等人确认。"""
     print(">>> 进入 confirm 节点（每次恢复都会重进）")
-    decision =interrupt(
+    decision = interrupt(
         {
             "question": f"是否确认记录支出 {state['amount']} 元？",
             "options": ["yes", "no"],
         }
     )
     print(f">>> 收到用户决定：{decision}")
-    if decision == 'yes':
-        return {"messages":[AIMessage(content=f"已确认记录支出 {format(state['amount'], '.2f')} 元")]}
+    if decision == "yes":
+        return {
+            "messages": [
+                AIMessage(content=f"已确认记录支出 {format(state['amount'], '.2f')} 元")
+            ]
+        }
     else:
-        return {"messages":[AIMessage(content=f"已取消记录支出 {format(state['amount'], '.2f')} 元")]}
-
+        return {
+            "messages": [
+                AIMessage(content=f"已取消记录支出 {format(state['amount'], '.2f')} 元")
+            ]
+        }
 
 
 def build_graph(checkpointer):
     builder = StateGraph(State)
     builder.add_node("propose", propose)
-    builder.add_node("confirm",confirm)
+    builder.add_node("confirm", confirm)
     builder.add_edge(START, "propose")
     builder.add_edge("propose", "confirm")
     builder.add_edge("confirm", END)
@@ -56,13 +66,12 @@ def build_graph(checkpointer):
 
 async def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "start"
-    conn_str =settings.database_url.replace("+psycopg", "")
+    conn_str = settings.database_url.replace("+psycopg", "")
 
-
-    async  with  AsyncPostgresSaver.from_conn_string(conn_str) as saver:
+    async with AsyncPostgresSaver.from_conn_string(conn_str) as saver:
         await saver.setup()
-        graph =build_graph(saver)
-        config={"configurable": {"thread_id": THREAD_ID}}
+        graph = build_graph(saver)
+        config = {"configurable": {"thread_id": THREAD_ID}}
         snapshot = await graph.aget_state(config)
 
         if action == "start":
@@ -74,7 +83,7 @@ async def main():
                 print("没有待恢复的审批，请先运行 start")
                 return
             answer = sys.argv[2] if len(sys.argv) > 2 else "yes"
-            result = await graph.ainvoke(Command(resume=answer),config)
+            result = await graph.ainvoke(Command(resume=answer), config)
             print("\n=== 最终消息 ===")
             for m in result["messages"]:
                 print(f"[{m.type}] {m.content}")
@@ -85,9 +94,5 @@ async def main():
                 print(f"[{m.type}] {m.content}")
 
 
-
-
-
-
-if __name__ =="__main__":
+if __name__ == "__main__":
     asyncio.run(main())

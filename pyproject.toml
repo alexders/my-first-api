@@ -42,6 +42,9 @@ dev = [
 [[tool.uv.index]]
 url = "https://mirrors.cloud.tencent.com/pypi/simple"
 default = true
+
+[tool.ruff]
+exclude = ["migrations/versions"]
+
 [tool.ruff.lint]
 ignore = ["B008"]
-exclude = ["migrations/versions"]

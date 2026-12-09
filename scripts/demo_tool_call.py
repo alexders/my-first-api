@@ -1,4 +1,5 @@
 """验证百炼是否支持 function calling，并观察 tool_calls 结构。"""
+
 import asyncio
 import json
 
@@ -26,7 +27,6 @@ TOOLS = [
             },
         },
     }
-
 ]
 
 # 一组对照：第一个应该调工具，第二个不该调
@@ -35,18 +35,19 @@ CASES = [
     "你好",
 ]
 
-async def main() ->None:
+
+async def main() -> None:
     setting = get_settings()
     client = get_llm_client()
     for question in CASES:
         print(f"\n=== {question} ===")
         response = await client.chat.completions.create(
-            model= setting.llm_model,
-            messages=[{"role":"user","content":question}],
+            model=setting.llm_model,
+            messages=[{"role": "user", "content": question}],
             tools=TOOLS,
-            tool_choice="auto"
+            tool_choice="auto",
         )
-        choice =response.choices[0]
+        choice = response.choices[0]
         print(f"finish_reason = {choice.finish_reason}")
         print(f"content = {choice.message.content!r}")
 
@@ -58,6 +59,7 @@ async def main() ->None:
                 print(f"arguments 解析 = {json.loads(call.function.arguments)}")
         else:
             print("没有 tool_calls —— 模型选择直接回答")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

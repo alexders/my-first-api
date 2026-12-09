@@ -12,8 +12,10 @@ from ..llm import get_llm_client
 logger = logging.getLogger(__name__)
 Intent = Literal["chat", "query", "write", "recall", "unknown"]
 
+
 class IntentResult(BaseModel):
     intent: Intent
+
 
 CLASSIFIER_PROMPT = """你是意图分类器。只判断用户这句话的意图，不回答问题。
 
@@ -34,8 +36,12 @@ CLASSIFIER_PROMPT = """你是意图分类器。只判断用户这句话的意图
 只输出 JSON：{"intent": "chat"}
 """
 
-async def classify_intent( message: str,
-    client: AsyncOpenAI | None = None,usage_holder: dict | None = None,) -> Intent:
+
+async def classify_intent(
+    message: str,
+    client: AsyncOpenAI | None = None,
+    usage_holder: dict | None = None,
+) -> Intent:
     """分类失败一律返回 unknown，让调用方走安全路径。"""
     client = client or get_llm_client()
     settings = get_settings()
@@ -60,4 +66,3 @@ async def classify_intent( message: str,
     except Exception:
         logger.exception("意图分类失败，按 unknown 处理")
         return "unknown"
-

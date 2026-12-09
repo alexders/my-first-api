@@ -66,12 +66,14 @@ class RequestLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    request_id: Mapped[str | None] = mapped_column(String(36), nullable=True,index=True)
+    request_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True, index=True
+    )
     round_no: Mapped[int | None] = mapped_column(nullable=True)
     call_type: Mapped[str] = mapped_column(String(20), server_default="legacy")
-    model: Mapped[str|None] = mapped_column(String(64),nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tool_names: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    cached_token:Mapped[int] = mapped_column(server_default="0")
+    cached_token: Mapped[int] = mapped_column(server_default="0")
 
 
 class SemanticCache(Base):

@@ -1,4 +1,5 @@
 """LangGraph 第 2 步：Agent 循环（工具 + 条件边）。"""
+
 import asyncio
 import json
 import sys
@@ -22,13 +23,16 @@ if sys.platform == "win32":
 
 settings = get_settings()
 
+
 class State(TypedDict):
     """状态类型定义"""
+
     messages: Annotated[list, add_messages]
     conversation_id: int
     exclude_id: int | None
 
-def to_openai(messages: list) ->list[dict]:
+
+def to_openai(messages: list) -> list[dict]:
     """LangChain 消息 → OpenAI dict（含工具调用与工具结果）。"""
     role_map = {"human": "user", "ai": "assistant", "tool": "tool"}
     result = []
@@ -38,11 +42,11 @@ def to_openai(messages: list) ->list[dict]:
             item["tool_calls"] = [
                 {
                     "id": tc["id"],
-                    "type":"function",
+                    "type": "function",
                     "function": {
                         "name": tc["name"],
-                        "arguments": json.dumps(tc["args"], ensure_ascii=False)
-                    }
+                        "arguments": json.dumps(tc["args"], ensure_ascii=False),
+                    },
                 }
                 for tc in m.tool_calls
             ]
@@ -50,6 +54,7 @@ def to_openai(messages: list) ->list[dict]:
             item["tool_call_id"] = m.tool_call_id
         result.append(item)
     return result
+
 
 async def call_model(state: State) -> dict:
     """节点 1：流式调模型，边生成边推给外层，最后返回完整消息。"""
@@ -73,7 +78,7 @@ async def call_model(state: State) -> dict:
         delta = chunk.choices[0].delta
         if delta.content:
             content += delta.content
-            writer(delta.content)          # 流式推给外层；ainvoke 时是空操作
+            writer(delta.content)  # 流式推给外层；ainvoke 时是空操作
         if delta.tool_calls:
             for tc in delta.tool_calls:
                 buf = tool_buf.setdefault(
@@ -97,14 +102,15 @@ async def call_model(state: State) -> dict:
     ]
     return {"messages": [AIMessage(content=content, tool_calls=tool_calls)]}
 
+
 async def call_tool(state: State) -> dict:
-    last = state['messages'][-1]
+    last = state["messages"][-1]
     out = []
     for tc in last.tool_calls:
-        args = dict( tc["args"] )
+        args = dict(tc["args"])
         print(f"调用工具 {tc['name']}，参数：{args}")
         if tc["name"] == "search_memory":
-            result  = await search_memory(
+            result = await search_memory(
                 query=args.get("query", ""),
                 conversation_id=state["conversation_id"],
                 exclude_id=state["exclude_id"],
@@ -113,35 +119,39 @@ async def call_tool(state: State) -> dict:
             )
         else:
             result = f"未知工具：{tc['name']}"
-        out.append(ToolMessage(
-            content=result,
-            tool_call_id=tc["id"],
-        ))
+        out.append(
+            ToolMessage(
+                content=result,
+                tool_call_id=tc["id"],
+            )
+        )
     return {"messages": out}
+
 
 def should_continue(state: State) -> bool:
     """条件边：如果最后一条消息是工具调用，则继续循环。"""
-    last = state['messages'][-1]
+    last = state["messages"][-1]
     if getattr(last, "tool_calls", None):
         return "tools"
     return END
 
+
 def build_graph(checkpointer) -> StateGraph:
     """构建状态图"""
-    builder  = StateGraph(State)
-    builder.add_node("agent",call_model)
-    builder.add_node("tools",call_tool)
-    builder.add_edge(START,"agent")
+    builder = StateGraph(State)
+    builder.add_node("agent", call_model)
+    builder.add_node("tools", call_tool)
+    builder.add_edge(START, "agent")
     builder.add_conditional_edges(
-        "agent",
-        should_continue,
-        {"tools": "tools", END: END}
+        "agent", should_continue, {"tools": "tools", END: END}
     )
     builder.add_edge("tools", "agent")  # 执行完工具回到模型
     return builder.compile(checkpointer=checkpointer)
 
+
 TZ = ZoneInfo("Asia/Shanghai")
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+
 
 async def main():
     question = sys.argv[1] if len(sys.argv) > 1 else "我昨天中午吃饭花了多少钱"
@@ -151,13 +161,13 @@ async def main():
     async with AsyncPostgresSaver.from_conn_string(conn_str) as saver:
         await saver.setup()
         graph = build_graph(saver)
-        config ={
+        config = {
             "configurable": {"thread_id": "conv_pg"},
             "recursion_limit": 10,
         }
-        snapshot =await  graph.aget_state(config=config)
+        snapshot = await graph.aget_state(config=config)
         if snapshot.values:
-            inputs ={"messages": [{"role": "user", "content": question}]}
+            inputs = {"messages": [{"role": "user", "content": question}]}
         else:
             now = datetime.now(TZ)
             system = (
@@ -181,6 +191,7 @@ async def main():
 
         final = await graph.aget_state(config)
         print(f"\n当前会话共 {len(final.values['messages'])} 条消息")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

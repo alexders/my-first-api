@@ -13,7 +13,9 @@ EMBED_MODEL = "text-embedding-v3"
 
 
 async def embed_texts(
-    texts: list[str], client: AsyncOpenAI | None = None,usage_holder: dict | None = None,
+    texts: list[str],
+    client: AsyncOpenAI | None = None,
+    usage_holder: dict | None = None,
 ) -> list[float]:
     if not texts:
         return []
@@ -32,6 +34,10 @@ async def embed_texts(
 """单条文本向量化。"""
 
 
-async def embed_text(text: str, client: AsyncOpenAI | None,usage_holder: dict | None = None,) -> list[float] | None:
+async def embed_text(
+    text: str,
+    client: AsyncOpenAI | None,
+    usage_holder: dict | None = None,
+) -> list[float] | None:
     result = await embed_texts([text], client, usage_holder)
     return result[0] if result else None

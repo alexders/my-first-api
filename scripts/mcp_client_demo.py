@@ -1,4 +1,5 @@
 """用 MCP 客户端连接本地 server，列出工具并调用一次。"""
+
 import asyncio
 
 from mcp import ClientSession, StdioServerParameters
@@ -10,9 +11,10 @@ async def main():
     params = StdioServerParameters(
         command="uv", args=["run", "python", "scripts/mcp_server.py"]
     )
-    async with stdio_client(params) as (read, write), ClientSession(
-        read, write
-    ) as session:
+    async with (
+        stdio_client(params) as (read, write),
+        ClientSession(read, write) as session,
+    ):
         await session.initialize()
         # 1. 客户端自动发现有哪些工具
         tools = await session.list_tools()
@@ -26,7 +28,6 @@ async def main():
         )
         for item in result.content:
             print(item.text)
-
 
 
 if __name__ == "__main__":

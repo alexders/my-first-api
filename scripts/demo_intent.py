@@ -2,6 +2,7 @@
 
 用法：uv run python scripts/demo_intent.py
 """
+
 import asyncio
 
 from my_first_api.services.intent import classify_intent
@@ -26,6 +27,7 @@ CASES = [
     ("最近三个月开销趋势", "query"),
 ]
 
+
 async def main() -> None:
     exact = 0
     dangerous = 0
@@ -40,6 +42,7 @@ async def main() -> None:
     print("-" * 50)
     print(f"完全准确：{exact}/{len(CASES)}")
     print(f"危险误判（业务 → 闲聊）：{dangerous}")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

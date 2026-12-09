@@ -1,4 +1,5 @@
 """验证支出查询函数。"""
+
 from datetime import date
 
 from my_first_api.db import SessionLocal
@@ -6,12 +7,12 @@ from my_first_api.services.expenses import format_expense, query_expense
 
 
 def main():
-    db =SessionLocal()
+    db = SessionLocal()
 
     try:
-        rows =query_expense(
+        rows = query_expense(
             db,
-            conversation_id = 3,
+            conversation_id=3,
             date_from=date(2026, 12, 2),
             date_to=date(2026, 12, 3),
         )
