@@ -1,0 +1,156 @@
+# 记账助手
+
+> 会自己判断意图、按成本选择模型、能用 SQL 准确回答账目问题的 AI 记账助手。
+
+<!-- 演示 GIF 待补充：60 秒录屏，展示流式对话、工具调用、报告生成 -->
+<!-- ![demo](docs/demo.gif) -->
+
+## 核心功能
+
+- **自然语言记账**：说「昨天午饭花了 32」即记一笔，同一天同金额同类别自动判重
+- **精确查账**：按日期范围、类别查询支出与合计，金额由数据库计算，不靠模型心算
+- **回忆原话**：找回之前说过的内容，按时间范围过滤
+- **月度报告**：读取技能模板后按步骤执行，先查数据再生成分类统计与趋势
+
+## 技术亮点
+
+### 1. 意图分类 + 模型级联
+
+先用独立分类器判断意图（`chat` / `query` / `write` / `recall`），再决定怎么处理：
+
+| 意图 | 模型 | 是否带工具 |
+|---|---|---|
+| 闲聊 | 轻量模型 | 否 |
+| 查账 / 记账 / 回忆 / 报告 | 业务模型 | 是 |
+
+闲聊请求不传工具定义，prompt 从 800+ token 降到 200 左右，单次成本约 0.02 分。
+
+### 2. 语义缓存
+
+用 pgvector 做会话内语义缓存：相似度高于 0.95 直接复用答案。
+
+- 只缓存闲聊，业务答案依赖账目数据，绝不缓存
+- 发生写操作（记账）立即清空当前会话缓存
+- 缓存 TTL 60 分钟
+
+### 3. 结构化查询优先于向量检索
+
+金额、日期、类别这类精确事实一律走 SQL；向量检索只用于「我之前说过什么」这种模糊回忆。
+
+模型无法通过向量相似度“估”出一个错误金额——查不到就说查不到。
+
+### 4. 技能（Skills）渐进式加载
+
+技能以 `skills/<name>/SKILL.md` 存放，系统提示只注入名称和描述（约 50~100 token），命中后才读取正文。
+
+首个技能 `monthly-expense-report` 定义月度报告的完整执行流程与输出模板。
+
+### 5. 可观测性
+
+每次模型调用写入 `request_log`（request_id、轮次、模型、工具名、token、耗时），并提供指标报表：
+
+```bash
+uv run python scripts/metrics_report.py --days 7
+```
+
+输出延迟分位（P50/P95）、端到端耗时、缓存命中率、按模型成本、按天趋势、错误率。
+
+### 6. 测试与评测
+
+- **离线集成测试**：用 Fake LLM 替换真实调用，覆盖路由、工具回灌、缓存写入/清空、判重、技能加载、失败记录
+- **在线评测**：25 条人工标注的意图样本，单独统计「业务意图被判成闲聊」的危险误判
+- **CI**：每次 push 自动执行 ruff 检查与全部离线测试
+
+## 架构
+
+```mermaid
+flowchart LR
+    U[用户] --> API[FastAPI]
+    API --> IC[意图分类]
+    IC -->|闲聊| R[轻量模型]
+    IC -->|业务| M[业务模型]
+    M --> T1[query_expenses]
+    M --> T2[add_expense]
+    M --> T3[search_memory]
+    M --> T4[read_skill]
+    API --> DB[(PostgreSQL + pgvector)]
+    API --> LOG[(request_log)]
+    LOG --> RPT[metrics_report]
+```
+
+## 快速开始
+
+```bash
+git clone <仓库地址>
+cd my-first-api
+
+cp .env.example .env        # 填入 LLM_API_KEY，确认 DATABASE_URL 指向可用的 PostgreSQL
+uv sync
+
+# 启动 PostgreSQL（需 pgvector 扩展，端口与 DATABASE_URL 保持一致）
+docker compose up -d
+
+# 对齐表结构
+uv run alembic upgrade head
+
+# 启动服务
+uv run uvicorn my_first_api.main:app --reload
+```
+
+创建会话并提问：
+
+```bash
+curl -X POST http://127.0.0.1:8000/chat/conversations \
+  -H "Content-Type: application/json" -d '{"title":"demo"}'
+
+curl -N "http://127.0.0.1:8000/chat/stream?conversation_id=1&message=昨天午饭多少钱"
+```
+
+## 关键指标
+
+均为个人环境实测，仅作量级参考：
+
+| 指标 | 数值 | 说明 |
+|---|---|---|
+| 闲聊请求成本 | 约 0.02 分/次 | 路由到轻量模型 |
+| 业务请求成本 | 约 1.2 分/次 | 含工具调用的多轮调用 |
+| 精确重复提问 | 4.1s → 2.25s | 语义缓存命中 |
+| 意图分类准确率 | 25/25 | 自建评测集，危险误判 0 |
+| 离线测试 | 16 条 / 约 0.5 秒 | 零成本，CI 每次执行 |
+
+## 测试
+
+```bash
+# 离线集成测试（零成本）
+uv run pytest -q
+
+# 在线评测（真实调用模型）
+$env:RUN_LLM_TESTS="1"; uv run pytest -q test/test_intent_eval.py -s
+```
+
+## 项目结构
+
+```
+src/my_first_api/
+├── routers/          # HTTP 接口（chat、items、customers）
+├── services/
+│   ├── chat.py       # 请求编排：意图 → 缓存 → Agent → 落库
+│   ├── agent.py      # 流式 ReAct 循环与工具定义
+│   ├── intent.py     # 意图分类器
+│   ├── semantic_cache.py
+│   ├── skills.py
+│   ├── expenses.py
+│   └── embedding.py
+├── models.py
+└── config.py
+skills/               # 技能定义（SKILL.md）
+test/                 # 离线测试 + 在线评测集
+scripts/              # 成本报表、指标报表、评测导出
+```
+
+## Roadmap
+
+- [ ] 前端聊天界面（流式渲染、会话列表、成本展示）
+- [ ] 多用户与账本隔离
+- [ ] 账目修改 / 删除
+- [ ] 公网可访问的演示环境（含认证与限流）
