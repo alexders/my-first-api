@@ -180,6 +180,16 @@
 - 测试：`test/test_expenses_api.py` 覆盖列表/合计/筛选、删除、修改部分字段、非法金额 422、404
 - ⚠️ 删除和修改接口均无权限校验，任何 id 都可操作，等用户体系落地后必须收口
 
+### 3.12 认证基础（`routers/auth.py` + `deps.py` + `services/auth.py`）
+
+- `POST /auth/register`：用户名唯一，bcrypt 哈希，成功 201 并直接返回 token
+- `POST /auth/login`：失败统一 401「用户名或密码错误」，不区分用户不存在与密码错误
+- `GET /auth/me`：校验 token 并返回当前用户
+- JWT：HS256，有效期 120 分钟；`JWT_SECRET` 必须由环境变量提供，缺失时登录直接报错，不写默认值
+- `get_current_user` 依赖：`HTTPBearer(auto_error=False)`，无 token / token 无效 / 用户不存在统一 401
+- 前端调用注意：`Authorization: Bearer <token>`；Swagger 会自动补前缀，Apifox/Postman 必须手写
+- ⚠️ 现有聊天与账目接口尚未挂鉴权，数据仍无隔离（阶段 3 处理）
+
 ---
 
 ## 4. 关键设计决策（面试可讲）
@@ -244,6 +254,7 @@
 - ✅ 测试体系：离线集成测试 6 条（零成本、秒级）+ 在线意图评测 25 条（按需手动跑）
 - ✅ 前端聊天界面：会话列表、流式渲染、自动命名、Markdown 展示
 - ✅ 账目管理：列表、类别筛选、编辑、删除，接口有测试覆盖
+- ✅ 认证基础：注册 / 登录 / JWT / 当前用户，`users` 表已迁移
 - ⚠️ 报告请求约 2.9 分/次，3 轮 qwen4-max
 - ⚠️ 本地直连生产库（同一套数据）
 - ⚠️ 测试数据污染：会话 14~20 有测试消息和账目

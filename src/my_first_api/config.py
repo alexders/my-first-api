@@ -17,7 +17,9 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
-
+ # JWT 签名密钥，必须通过环境变量提供，留空时登录接口会直接报错
+    jwt_secret: str = ""
+    jwt_expire_minutes: int = 120
 
 @lru_cache
 def get_settings() -> Config:

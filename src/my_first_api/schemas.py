@@ -135,3 +135,30 @@ class ExpenseUpdate(BaseModel):
     category: str | None = None
     spent_at: date | None = None
     note: str | None = None
+
+class RegisterRequest(BaseModel):
+    """POST /auth/register 的请求体。"""
+
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=72)
+
+class LoginRequest(BaseModel):
+    """POST /auth/login 的请求体。"""
+
+    username: str
+    password: str
+
+class TokenResponse(BaseModel):
+    """登录 / 注册成功后返回的令牌。"""
+
+    access_token: str
+    token_type: str = "bearer"
+
+class UserPublic(BaseModel):
+    """对外返回的用户信息，不含密码哈希。"""
+
+    id: int
+    username: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
