@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .logging_config import setup_logging
-from .routers import ai, auth, chat, customers, expenses, items, system
+from .routers import ai, auth, chat, customers, expenses, items, ledgers, system
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -58,6 +58,7 @@ async def log_requests(request: Request, call_next):
 
 app.include_router(items.router)
 app.include_router(auth.router)
+app.include_router(ledgers.router)
 app.include_router(chat.router)
 app.include_router(expenses.router)
 app.include_router(customers.router)

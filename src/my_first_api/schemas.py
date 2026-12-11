@@ -162,3 +162,22 @@ class UserPublic(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class LedgerCreate(BaseModel):
+        """POST /ledgers 的请求体。"""
+
+        name: str = Field(min_length=1, max_length=50)
+
+class LedgerUpdate(BaseModel):
+        """PATCH /ledgers/{id} 的请求体。"""
+
+        name: str = Field(min_length=1, max_length=50)
+
+class LedgerPublic(BaseModel):
+        """对外返回的账本。"""
+
+        id: int
+        name: str
+        created_at: datetime
+
+        model_config = ConfigDict(from_attributes=True)

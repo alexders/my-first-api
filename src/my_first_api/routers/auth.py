@@ -7,7 +7,7 @@ from starlette import status
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import User
+from ..models import Ledger, User
 from ..schemas import LoginRequest, RegisterRequest, TokenResponse, UserPublic
 from ..services.auth import create_access_token, hash_password, verify_password
 
@@ -34,6 +34,8 @@ def register_user(payload:RegisterRequest,db:Session=Depends(get_db)):
         password_hash = hash_password(payload.password),
     )
     db.add(user)
+    db.flush()  # 拿到自增 id，但还不提交
+    db.add(Ledger(user_id=user.id, name="默认账本"))
     db.commit()
     db.refresh(user)
     return TokenResponse(access_token=create_access_token(user.id))
