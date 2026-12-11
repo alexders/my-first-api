@@ -1,6 +1,7 @@
 """集成测试：用户提问后，代码应当做出的决策。"""
 
 import asyncio
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -18,14 +19,18 @@ settings = get_settings()
 async def _drain(agen) -> list[str]:
     return [piece async for piece in agen]
 def _sse_text(chunks: list[str]) -> str:
-    """把 SSE 原始帧还原成纯文本，去掉 data: 前缀和结束标记。"""
+    """把 SSE 原始帧还原成纯文本：data 是 JSON 字符串，error 帧是纯文本。"""
     parts = []
     for chunk in chunks:
         for line in chunk.splitlines():
             if not line.startswith("data: "):
                 continue
             data = line[len("data: ") :]
-            if data != "[DONE]":
+            if data == "[DONE]":
+                continue
+            try:
+                parts.append(json.loads(data))
+            except json.JSONDecodeError:
                 parts.append(data)
     return "".join(parts)
 

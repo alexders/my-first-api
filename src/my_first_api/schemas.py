@@ -4,7 +4,8 @@
 数据库实体在 models.py，连接与会话在 db.py。
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +55,12 @@ class ConversationCreate(BaseModel):
     title: str | None = None
 
 
+class ConversationUpdate(BaseModel):
+    """PATCH /conversations/{id} 的请求体。"""
+
+    title: str = Field(min_length=1, max_length=200)
+
+
 class ConversationPublic(BaseModel):
     """对外返回的 Conversation。"""
 
@@ -100,3 +107,31 @@ class ExtractRequest(BaseModel):
     """POST /ai/extract 的请求体。"""
 
     text: str = Field(min_length=1, max_length=500)
+
+
+class ExpensePublic(BaseModel):
+    """对外返回的一笔支出。"""
+
+    id: int
+    amount: Decimal
+    category: str
+    spent_at: date
+    note: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExpenseList(BaseModel):
+    """账目列表，附带合计和笔数。"""
+
+    items: list[ExpensePublic]
+    total: Decimal
+    count: int
+
+class ExpenseUpdate(BaseModel):
+    """PATCH /expenses/{id} 的请求体，字段都可选，只改传了的。"""
+
+    amount: Decimal | None = Field(default=None, gt=0)
+    category: str | None = None
+    spent_at: date | None = None
+    note: str | None = None

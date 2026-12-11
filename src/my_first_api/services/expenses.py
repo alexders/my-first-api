@@ -44,3 +44,43 @@ def format_expense(rows: list[Expense]) -> str:
     total = sum((r.amount for r in rows), Decimal(0))
     lines.append(f"合计：{total} 元")
     return "\n".join(lines)
+
+
+def list_expenses(
+    db: Session,
+    conversation_id: int,
+    category: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> list[Expense]:
+    """账目管理页用：按会话列出支出，可按类别和日期过滤，新的在前。"""
+    stmt = select(Expense).where(Expense.conversation_id == conversation_id)
+    if category:
+        stmt = stmt.where(Expense.category == category)
+    if date_from:
+        stmt = stmt.where(Expense.spent_at >= date_from)
+    if date_to:
+        stmt = stmt.where(Expense.spent_at <= date_to)
+    stmt = stmt.order_by(Expense.spent_at.desc(), Expense.id.desc())
+    return list(db.scalars(stmt).all())
+
+
+def delete_expense(db: Session, expense_id: int) -> bool:
+    """删除一笔支出，不存在返回 False。"""
+    expense = db.get(Expense, expense_id)
+    if expense is None:
+        return False
+    db.delete(expense)
+    db.commit()
+    return True
+
+def update_expense(db: Session, expense_id: int, data: dict) -> Expense | None:
+    """按传入字段部分更新，不存在返回 None。"""
+    expense = db.get(Expense, expense_id)
+    if expense is None:
+        return None
+    for key, value in data.items():
+        setattr(expense, key, value)
+    db.commit()
+    db.refresh(expense)
+    return expense

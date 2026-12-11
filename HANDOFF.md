@@ -145,7 +145,7 @@
 
 - `test/fakes.py`：FakeClient 按脚本依次返回意图 JSON / 带 tool_calls 的流式分片 / 文本，并记录每次 `create` 的参数（用于断言有没有传 tools、用了哪个模型）
 - `services/chat.py` 与 `services/agent.py` 增加 `session_factory` 参数：生产默认 `SessionLocal`，测试注入 SQLite 会话工厂，业务行为不变
-- 离线用例覆盖：闲聊走 router_model 且写缓存、查账走 llm_model 且工具结果回灌、写操作清缓存、重复记账判重、报告 read_skill → query_expenses
+- 离线用例覆盖：闲聊走 router_model 且写缓存、查账走 llm_model 且工具结果回灌、写操作清缓存、重复记账判重、报告 read_skill → query_expenses、LLM 失败写入 error 记录
 - 测试用 SQLite 内存库：`Vector` 列可读写，但 `<=>` 不可用，缓存命中路径用 `monkeypatch` 声明未命中
 - 在线评测用例存放在 `test/golden_set.json`（真实日志导出 + 人工标注），由 `test_intent_eval.py` 读取；有未标注的 `expected` 会直接失败
 - 单独统计「业务 → 闲聊」危险误判，必须为 0；换模型或改提示词后必须重跑
@@ -158,7 +158,27 @@
 - 端到端延迟用同 `request_id` 的 `SUM(total_ms)` 近似：日志在 `finally` 里批量插入，`created_at` 时间差不可用
 - `cache_hit` 行不参与延迟分位，否则它的整次请求耗时会拉高 P95
 - 总览会提示缺少 intent 记录的历史请求，提醒跨版本比较延迟会失真
-- ⚠️ 失败请求没有入库，错误率暂时算不出来（下一步要补 `call_type='error'`）
+- 失败请求以 `call_type='error'` 入库，报表可统计错误率
+
+### 3.10 前端聊天界面（`static/index.html`）
+
+- 原生 HTML/CSS/JS 单文件，由 FastAPI 的 `/static` 托管，根路径重定向到页面
+- 左侧会话列表（标题 + 时间）、右侧消息区、底部一体化输入框
+- 发送走 `GET /chat/stream`，用 `fetch` + `ReadableStream` 手动解析 SSE；切换会话时用 `AbortController` 中止旧流
+- 首条消息发出后调用 `PATCH /chat/conversations/{id}`，用前 20 个字自动命名会话
+- SSE 的 `data` 帧改为 `json.dumps` 传输：保留换行且不会被 SSE 拆帧；`error` 帧仍是纯文本
+- 前端内置极简 Markdown 渲染（标题 / 列表 / 表格 / 粗体 / 行内代码），所有文本先转义再套标签，避免 XSS
+- 历史标题若是纯问号（早期用 curl 创建时的中文编码问题），前端兜底显示为「会话 id」
+
+### 3.11 账目管理（`routers/expenses.py` + 前端「账目」页）
+
+- `GET /expenses?conversation_id=&category=&date_from=&date_to=`：按会话列支出，新的在前
+- 合计由服务端用 `Decimal` 计算，返回 `total` 与 `count`，避免前端浮点误差
+- `DELETE /expenses/{id}`：成功 204，不存在 404
+- `PATCH /expenses/{id}`：部分更新（`model_dump(exclude_unset=True)`），金额 `gt=0`，非法值返回 422
+- 前端顶部「对话 / 账目」切换；账目页为表格，支持类别筛选、编辑弹窗、删除，切换会话自动刷新
+- 测试：`test/test_expenses_api.py` 覆盖列表/合计/筛选、删除、修改部分字段、非法金额 422、404
+- ⚠️ 删除和修改接口均无权限校验，任何 id 都可操作，等用户体系落地后必须收口
 
 ---
 
@@ -208,6 +228,9 @@
 | 业务请求误报告警 | 告警写在 `used_tools` 循环内 | 移到循环外 |
 | 报告查不到旧账 | `expenses` 按 `conversation_id` 隔离 | 新会话是新账本；需要用户/账本 id |
 | `read_skill` 路径穿越 | 直接把 name 拼进路径 | 目录名白名单校验 |
+| 会话标题显示成 `???` | 早期用 curl 在 PowerShell 创建，中文编码不一致 | 前端兜底显示 + 首条消息自动命名 |
+| 报告回答挤成一行 | SSE 发送前把 `\n` 替换成空格 | `data` 帧改为 JSON 编码传输 |
+| 前端切会话后旧回答串台 | 旧流未被中止 | 发送前 `AbortController.abort()`，并校验 currentId |
 
 ---
 
@@ -218,7 +241,9 @@
 - ✅ 意图分类器 17/17，危险误判 0
 - ✅ 闲聊成本约 0.02 分/次，业务请求约 1.1~1.4 分/次
 - ✅ Skills 最小实现：monthly-expense-report 已跑通
-- ✅ 测试体系：离线集成测试 5 条（零成本、秒级）+ 在线意图评测 17 条（按需手动跑）
+- ✅ 测试体系：离线集成测试 6 条（零成本、秒级）+ 在线意图评测 25 条（按需手动跑）
+- ✅ 前端聊天界面：会话列表、流式渲染、自动命名、Markdown 展示
+- ✅ 账目管理：列表、类别筛选、编辑、删除，接口有测试覆盖
 - ⚠️ 报告请求约 2.9 分/次，3 轮 qwen4-max
 - ⚠️ 本地直连生产库（同一套数据）
 - ⚠️ 测试数据污染：会话 14~20 有测试消息和账目
@@ -267,7 +292,7 @@
 6. 意图分类器 `max_tokens` 从 50 降到 20，减少输出 token
 7. 前端聊天界面（HTML + fetch 流式）
 8. 用户体系与账本隔离
-9. 账目修改/删除工具
+9. ~~账目修改 / 删除~~（已实现）
 10. 月度统计与报表
 
 ---

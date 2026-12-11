@@ -3,92 +3,1018 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SSE 流式输出演示</title>
+<title>记账助手</title>
 <style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --panel-soft: #fafafb;
+    --border: #e6e8eb;
+    --text: #1f2328;
+    --muted: #8a8f98;
+    --brand: #10b981;
+    --brand-strong: #059669;
+    --brand-soft: #ecfdf5;
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --shadow-md: 0 4px 16px rgba(16, 24, 40, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0;
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-    background: #0f1115;
-    color: #e6e6e6;
-    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background: var(--bg);
   }
-  .card { width: min(560px, 88vw); }
-  h1 { font-size: 15px; font-weight: 500; color: #8b93a1; margin: 0 0 16px; }
-  button {
-    appearance: none;
-    border: 0;
-    border-radius: 8px;
-    padding: 10px 20px;
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #d5d8dd; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #c0c4cb; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .app { display: grid; grid-template-columns: 272px 1fr; height: 100vh; }
+
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 18px 12px;
+  }
+  .sidebar-head h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .brand-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft);
+  }
+  .new-chat-wrap { padding: 0 14px 12px; }
+  #new-chat {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .15s ease;
+  }
+  #new-chat:hover {
+    border-color: var(--brand);
+    color: var(--brand-strong);
+    background: var(--brand-soft);
+  }
+  #conversation-list {
+    flex: 1;
+    margin: 0;
+    padding: 0 8px 16px;
+    list-style: none;
+    overflow-y: auto;
+  }
+  #conversation-list li {
+    padding: 10px 12px;
+    margin-bottom: 2px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  #conversation-list li:hover { background: var(--panel-soft); }
+  #conversation-list li.active { background: var(--brand-soft); }
+  .conv-title {
+    font-size: 14px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conv-time { margin-top: 3px; font-size: 12px; color: var(--muted); }
+  #conversation-list li.active .conv-title { color: #065f46; font-weight: 600; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+  .main-head {
+    display: flex;
+    align-items: center;
+    height: 56px;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(8px);
+  }
+  .main-head h2 {
+    margin: 0 0 0 auto;
     font-size: 14px;
     font-weight: 600;
-    cursor: pointer;
-    background: #22c55e;
-    color: #04260f;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  button:disabled { opacity: 0.45; cursor: default; }
-  #out {
-    margin-top: 18px;
-    min-height: 90px;
-    padding: 16px;
-    border-radius: 10px;
-    background: #171a21;
-    border: 1px solid #232833;
-    font-size: 18px;
-    line-height: 1.8;
-    white-space: pre-wrap;
+  .messages { flex: 1; overflow-y: auto; padding: 28px 24px 12px; }
+  .thread {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+  .msg { display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 78%;
+    padding: 11px 15px;
+    border-radius: 16px;
+    font-size: 14px;
+    line-height: 1.75;
+    white-space: normal;
     word-break: break-word;
   }
-  #status { margin-top: 10px; font-size: 12px; color: #6b7280; }
+  .msg.user .bubble {
+    white-space: pre-wrap;
+    background: var(--brand);
+    color: #fff;
+    border-bottom-right-radius: 6px;
+    box-shadow: var(--shadow-sm);
+  }
+  .msg.assistant .bubble { max-width: 88%; }
+  .msg.assistant .bubble {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 6px;
+    box-shadow: var(--shadow-sm);
+  }
+  .bubble.pending { color: var(--muted); }
+  .bubble.error {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #b91c1c;
+  }
+  .bubble h2, .bubble h3, .bubble h4 {
+    margin: 14px 0 8px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .bubble h2 { font-size: 16px; }
+  .bubble h3 { font-size: 15px; }
+  .bubble h4 { font-size: 14px; }
+  .bubble p { margin: 6px 0; }
+  .bubble ul { margin: 6px 0; padding-left: 20px; }
+  .bubble li { margin: 2px 0; }
+  .bubble table {
+    width: 100%;
+    margin: 10px 0;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .bubble th, .bubble td {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    text-align: left;
+  }
+  .bubble th { background: var(--panel-soft); font-weight: 600; }
+  .bubble code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--panel-soft);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+  }
+  .bubble hr { margin: 12px 0; border: 0; border-top: 1px solid var(--border); }
+  .empty {
+    margin: auto;
+    padding: 48px 24px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .empty strong { display: block; margin-bottom: 8px; font-size: 16px; color: var(--text); }
+
+  .composer-wrap { padding: 12px 24px 20px; }
+  .composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow-md);
+    transition: border-color .15s ease;
+  }
+  .composer:focus-within { border-color: var(--brand); }
+  #input {
+    flex: 1;
+    max-height: 140px;
+    padding: 9px 10px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    line-height: 1.5;
+  }
+  #send {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border: 0;
+    border-radius: 12px;
+    background: var(--brand);
+    color: #fff;
+    cursor: pointer;
+    transition: background .15s ease, opacity .15s ease;
+  }
+  #send:hover:not(:disabled) { background: var(--brand-strong); }
+  #send:disabled { opacity: .45; cursor: not-allowed; }
+
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab:hover { color: var(--text); background: var(--panel-soft); }
+  .tab.active { color: var(--brand-strong); background: var(--brand-soft); font-weight: 600; }
+  .view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .hidden { display: none !important; }
+
+  .expenses-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 16px 24px;
+  }
+  #category-filter {
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+  }
+  .expenses-total { color: var(--muted); font-size: 14px; }
+  .expenses-total strong { color: var(--text); font-weight: 600; }
+  .expenses-body {
+    flex: 1;
+    width: 100%;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 0 24px 24px;
+    overflow-y: auto;
+  }
+  .expense-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    font-size: 14px;
+  }
+  .expense-table th, .expense-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .expense-table th {
+    background: var(--panel-soft);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .expense-table tbody tr:last-child td { border-bottom: 0; }
+  .expense-table td.amount { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .expense-table td.note { color: var(--muted); }
+  .expense-table .edit, .expense-table .del {
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .expense-table .edit { margin-right: 6px; }
+  .expense-table .edit:hover {
+    color: var(--brand-strong);
+    background: var(--brand-soft);
+    border-color: var(--brand);
+  }
+  .expense-table .del:hover {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+  }
+
+  .modal {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    background: rgba(16, 24, 40, 0.35);
+  }
+  .modal-card {
+    width: min(360px, 90vw);
+    padding: 20px;
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: var(--shadow-md);
+  }
+  .modal-card h3 { margin: 0 0 16px; font-size: 16px; }
+  .modal-card label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .modal-card input, .modal-card select {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+    color: var(--text);
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .modal-actions button {
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    font: inherit;
+    cursor: pointer;
+  }
+  #edit-save {
+    border-color: var(--brand);
+    background: var(--brand);
+    color: #fff;
+  }
+
+  @media (max-width: 720px) {
+    .app { grid-template-columns: 200px 1fr; }
+  }
+  @media (max-width: 560px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+  }
 </style>
 </head>
 <body>
-  <div class="card">
-    <h1>SSE 流式输出演示</h1>
-    <button id="btn">开始</button>
-    <div id="out"></div>
-    <div id="status">等待开始</div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <span class="brand-dot"></span>
+      <h1>记账助手</h1>
+    </div>
+    <div class="new-chat-wrap">
+      <button id="new-chat" type="button">+ 新建会话</button>
+    </div>
+    <ul id="conversation-list"></ul>
+  </aside>
+
+  <main class="main">
+    <header class="main-head">
+      <div class="tabs">
+        <button class="tab active" data-view="chat" type="button">对话</button>
+        <button class="tab" data-view="expenses" type="button">账目</button>
+      </div>
+      <h2 id="header-title">记账助手</h2>
+    </header>
+
+    <section id="chat-view" class="view">
+      <div id="messages" class="messages"></div>
+      <div class="composer-wrap">
+        <form id="composer" class="composer">
+          <textarea id="input" placeholder="说点什么，比如「昨天午饭花了 32」" rows="1"></textarea>
+          <button id="send" type="submit" title="发送" aria-label="发送">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5" /><path d="m5 12 7-7 7 7" />
+            </svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <section id="expenses-view" class="view hidden">
+      <div class="expenses-toolbar">
+        <select id="category-filter">
+          <option value="">全部类别</option>
+          <option value="餐饮">餐饮</option>
+          <option value="交通">交通</option>
+          <option value="购物">购物</option>
+          <option value="其他">其他</option>
+        </select>
+        <span id="expenses-total" class="expenses-total"></span>
+      </div>
+      <div class="expenses-body">
+        <table class="expense-table">
+          <thead>
+            <tr><th>日期</th><th>类别</th><th>金额</th><th>备注</th><th></th></tr>
+          </thead>
+          <tbody id="expense-rows"></tbody>
+        </table>
+        <div id="expense-empty" class="empty hidden">这个会话还没有账目</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="edit-modal" class="modal hidden">
+  <div class="modal-card">
+    <h3>编辑账目</h3>
+    <label>日期<input type="date" id="edit-date" /></label>
+    <label>类别
+      <select id="edit-category">
+        <option value="餐饮">餐饮</option>
+        <option value="交通">交通</option>
+        <option value="购物">购物</option>
+        <option value="其他">其他</option>
+      </select>
+    </label>
+    <label>金额<input type="number" id="edit-amount" step="0.01" min="0.01" /></label>
+    <label>备注<input type="text" id="edit-note" /></label>
+    <div class="modal-actions">
+      <button type="button" id="edit-cancel">取消</button>
+      <button type="button" id="edit-save">保存</button>
+    </div>
   </div>
-  <script>
-    const btn = document.getElementById("btn");
-    const out = document.getElementById("out");
-    const status = document.getElementById("status");
-    let es = null;
+</div>
 
-    btn.addEventListener("click", () => {
-      if (es) es.close();
-      out.textContent = "";
-      status.textContent = "连接中…";
-      btn.disabled = true;
+<script>
+const els = {
+  list: document.getElementById("conversation-list"),
+  messages: document.getElementById("messages"),
+  input: document.getElementById("input"),
+  send: document.getElementById("send"),
+  newChat: document.getElementById("new-chat"),
+  composer: document.getElementById("composer"),
+  headerTitle: document.getElementById("header-title"),
+  chatView: document.getElementById("chat-view"),
+  expensesView: document.getElementById("expenses-view"),
+  categoryFilter: document.getElementById("category-filter"),
+  expensesTotal: document.getElementById("expenses-total"),
+  expenseRows: document.getElementById("expense-rows"),
+  expenseEmpty: document.getElementById("expense-empty"),
+  editModal: document.getElementById("edit-modal"),
+  editDate: document.getElementById("edit-date"),
+  editCategory: document.getElementById("edit-category"),
+  editAmount: document.getElementById("edit-amount"),
+  editNote: document.getElementById("edit-note"),
+  editCancel: document.getElementById("edit-cancel"),
+  editSave: document.getElementById("edit-save"),
+};
 
-      es = new EventSource("/chat/stream");
+let conversations = [];
+let currentView = "chat";
+let lastExpenses = [];
+let editingId = null;
+let currentId = null;
+let currentMessageCount = 0;
+let controller = null;
+let streaming = false;
 
-      es.onopen = () => {
-        status.textContent = "已连接，等待数据";
-      };
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
 
-      es.onmessage = (e) => {
-        out.textContent += e.data;
-        status.textContent = "已接收 " + out.textContent.length + " 个字";
-      };
+function currentItem() {
+  return conversations.find((item) => item.id === currentId) || null;
+}
 
-      es.addEventListener("done", () => {
-        es.close();
-        es = null;
-        btn.disabled = false;
-        status.textContent = "完成，共 " + out.textContent.length + " 个字";
-      });
+function displayTitle(item) {
+  const raw = (item.title || "").trim();
+  // 历史数据里中文曾被存成问号，这类标题没有意义，退回用 id
+  if (!raw || /^\?+$/.test(raw)) return `会话 ${item.id}`;
+  return raw;
+}
 
-      es.onerror = () => {
-        if (es) {
-          es.close();
-          es = null;
-        }
-        btn.disabled = false;
-        status.textContent = "连接中断";
-      };
+function formatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function updateHeader() {
+  const item = currentItem();
+  els.headerTitle.textContent = item ? displayTitle(item) : "记账助手";
+}
+
+function setStreaming(value) {
+  streaming = value;
+  els.send.disabled = value;
+  els.input.disabled = value;
+  if (!value) els.input.focus();
+}
+
+function scrollToBottom() {
+  els.messages.scrollTop = els.messages.scrollHeight;
+}
+
+function autoGrow() {
+  els.input.style.height = "auto";
+  els.input.style.height = `${Math.min(els.input.scrollHeight, 140)}px`;
+}
+
+function renderConversations() {
+  els.list.replaceChildren();
+  for (const item of conversations) {
+    const li = document.createElement("li");
+    li.classList.toggle("active", item.id === currentId);
+
+    const title = document.createElement("div");
+    title.className = "conv-title";
+    title.textContent = displayTitle(item);
+
+    const time = document.createElement("div");
+    time.className = "conv-time";
+    time.textContent = formatTime(item.created_at);
+
+    li.append(title, time);
+    li.addEventListener("click", () => selectConversation(item.id));
+    els.list.appendChild(li);
+  }
+  updateHeader();
+}
+
+function ensureThread() {
+  let thread = els.messages.querySelector(".thread");
+  if (!thread) {
+    els.messages.replaceChildren();
+    thread = document.createElement("div");
+    thread.className = "thread";
+    els.messages.appendChild(thread);
+  }
+  return thread;
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+
+function renderInline(text) {
+  let out = escapeHtml(text);
+  out = out.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+  return out;
+}
+
+function splitTableRow(line) {
+  return line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+}
+
+function renderMarkdown(src) {
+  const lines = src.split("\n");
+  const html = [];
+  let inList = false;
+  let i = 0;
+
+  const closeList = () => {
+    if (inList) { html.push("</ul>"); inList = false; }
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // 表格：当前行是 |...|，下一行是 |---|---|
+    if (
+      /^\s*\|.*\|\s*$/.test(line) &&
+      i + 1 < lines.length &&
+      /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])
+    ) {
+      closeList();
+      const header = splitTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      const head = header.map((c) => `<th>${renderInline(c)}</th>`).join("");
+      const body = rows
+        .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
+        .join("");
+      html.push(`<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      closeList();
+      const level = heading[1].length;
+      html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    const item = line.match(/^\s*[-*]\s+(.*)$/);
+    if (item) {
+      if (!inList) { html.push("<ul>"); inList = true; }
+      html.push(`<li>${renderInline(item[1])}</li>`);
+      i += 1;
+      continue;
+    }
+
+    if (!line.trim()) {
+      closeList();
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*---+\s*$/.test(line)) {
+      closeList();
+      html.push("<hr>");
+      i += 1;
+      continue;
+    }
+
+    closeList();
+    html.push(`<p>${renderInline(line)}</p>`);
+    i += 1;
+  }
+
+  closeList();
+  return html.join("");
+}
+
+function appendMessage(role, text = "") {
+  const thread = ensureThread();
+  const wrap = document.createElement("div");
+  wrap.className = `msg ${role}`;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  if (role === "assistant" && text) bubble.innerHTML = renderMarkdown(text);
+  else bubble.textContent = text;
+  wrap.appendChild(bubble);
+  thread.appendChild(wrap);
+  scrollToBottom();
+  return bubble;
+}
+
+function renderHistory(messages) {
+  els.messages.replaceChildren();
+  if (!messages.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const strong = document.createElement("strong");
+    strong.textContent = "开始记账吧";
+    const p = document.createElement("span");
+    p.textContent = "试着说「昨天午饭花了 32」，或问「这个月交通花了多少」";
+    empty.append(strong, p);
+    els.messages.appendChild(empty);
+    return;
+  }
+  const thread = ensureThread();
+  for (const m of messages) {
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    const wrap = document.createElement("div");
+    wrap.className = `msg ${m.role}`;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    if (m.role === "assistant") bubble.innerHTML = renderMarkdown(m.content);
+    else bubble.textContent = m.content;
+    wrap.appendChild(bubble);
+    thread.appendChild(wrap);
+  }
+  scrollToBottom();
+}
+
+async function loadConversations() {
+  conversations = await api("/chat/conversations");
+  renderConversations();
+}
+
+function switchView(view) {
+  currentView = view;
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.classList.toggle("active", tab.dataset.view === view);
+  }
+  els.chatView.classList.toggle("hidden", view !== "chat");
+  els.expensesView.classList.toggle("hidden", view !== "expenses");
+  if (view === "expenses") loadExpenses();
+}
+
+async function loadExpenses() {
+  if (!currentId) return;
+  const params = new URLSearchParams({ conversation_id: currentId });
+  const category = els.categoryFilter.value;
+  if (category) params.set("category", category);
+  try {
+    const data = await api(`/expenses?${params.toString()}`);
+    renderExpenses(data);
+  } catch (err) {
+    els.expenseRows.replaceChildren();
+    els.expensesTotal.textContent = "";
+    els.expenseEmpty.textContent = `加载失败：${err.message}`;
+    els.expenseEmpty.classList.remove("hidden");
+  }
+}
+
+function renderExpenses(data) {
+  lastExpenses = data.items;
+  els.expenseRows.replaceChildren();
+  if (!data.items.length) {
+    els.expensesTotal.textContent = "";
+    els.expenseEmpty.textContent = "这个会话还没有账目";
+    els.expenseEmpty.classList.remove("hidden");
+    return;
+  }
+  els.expenseEmpty.classList.add("hidden");
+
+  for (const item of data.items) {
+    const tr = document.createElement("tr");
+
+    const dateTd = document.createElement("td");
+    dateTd.textContent = item.spent_at;
+
+    const catTd = document.createElement("td");
+    catTd.textContent = item.category;
+
+    const amountTd = document.createElement("td");
+    amountTd.className = "amount";
+    amountTd.textContent = `¥${item.amount}`;
+
+    const noteTd = document.createElement("td");
+    noteTd.className = "note";
+    noteTd.textContent = item.note || "—";
+
+    const actionTd = document.createElement("td");
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "edit";
+    edit.dataset.id = item.id;
+    edit.textContent = "编辑";
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "del";
+    del.dataset.id = item.id;
+    del.textContent = "删除";
+
+    actionTd.append(edit, del);
+
+    tr.append(dateTd, catTd, amountTd, noteTd, actionTd);
+    els.expenseRows.appendChild(tr);
+  }
+
+  els.expensesTotal.textContent = `共 ${data.count} 笔 · 合计 ¥${data.total}`;
+}
+
+function openEditModal(item) {
+  editingId = item.id;
+  els.editDate.value = item.spent_at;
+  els.editCategory.value = item.category;
+  els.editAmount.value = item.amount;
+  els.editNote.value = item.note || "";
+  els.editModal.classList.remove("hidden");
+}
+
+async function saveEdit() {
+  if (editingId === null) return;
+  const body = {
+    spent_at: els.editDate.value,
+    category: els.editCategory.value,
+    amount: els.editAmount.value,
+    note: els.editNote.value.trim() || null,
+  };
+  try {
+    const res = await fetch(`/expenses/${editingId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
     });
-  </script>
+    if (!res.ok) throw new Error(`${res.status}`);
+    els.editModal.classList.add("hidden");
+    editingId = null;
+    await loadExpenses();
+  } catch (err) {
+    alert(`保存失败：${err.message}`);
+  }
+}
+
+async function selectConversation(id) {
+  if (controller) controller.abort();
+  currentId = id;
+  renderConversations();
+  setStreaming(false);
+  try {
+    const detail = await api(`/chat/conversations/${id}`);
+    const messages = detail.messages || [];
+    currentMessageCount = messages.length;
+    renderHistory(messages);
+  } catch (err) {
+    currentMessageCount = 0;
+    els.messages.replaceChildren();
+    appendMessage("assistant", `加载会话失败：${err.message}`).classList.add("error");
+  }
+  if (currentView === "expenses") await loadExpenses();
+}
+
+async function createConversation() {
+  const created = await api("/chat/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "新会话" }),
+  });
+  await loadConversations();
+  await selectConversation(created.id);
+}
+
+async function renameConversation(conversationId, text) {
+  const title = text.trim().slice(0, 20);
+  if (!title) return;
+  try {
+    await api(`/chat/conversations/${conversationId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    await loadConversations();
+  } catch {
+    // 改名失败不影响正常对话
+  }
+}
+
+async function streamChat(conversationId, message, onDelta) {
+  controller = new AbortController();
+  const url = `/chat/stream?conversation_id=${conversationId}&message=${encodeURIComponent(message)}`;
+  const res = await fetch(url, { signal: controller.signal });
+  if (!res.ok || !res.body) throw new Error(`连接失败 ${res.status}`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finished = false;
+
+  while (!finished) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop(); // 最后一段可能不完整，留到下次
+    for (const frame of frames) {
+      let event = "message";
+      const dataLines = [];
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event: ")) event = line.slice(7);
+        else if (line.startsWith("data: ")) dataLines.push(line.slice(6));
+      }
+      const data = dataLines.join("\n");
+      if (event === "done") { finished = true; break; }
+      if (event === "error") throw new Error(data || "服务端错误");
+      if (event === "message" && data) onDelta(JSON.parse(data));
+    }
+  }
+}
+
+async function sendMessage(text) {
+  if (!text.trim() || streaming) return;
+  if (!currentId) await createConversation();
+
+  const conversationId = currentId;
+  const isFirst = currentMessageCount === 0;
+  if (els.messages.querySelector(".empty")) els.messages.replaceChildren();
+
+  appendMessage("user", text);
+  const bubble = appendMessage("assistant", "思考中…");
+  bubble.classList.add("pending");
+
+  setStreaming(true);
+  let started = false;
+  let fullText = "";
+
+  try {
+    await streamChat(conversationId, text, (delta) => {
+      if (!started) {
+        bubble.classList.remove("pending");
+        started = true;
+      }
+      fullText += delta;
+      bubble.innerHTML = renderMarkdown(fullText);
+      scrollToBottom();
+    });
+    if (!started) bubble.textContent = "（没有收到回复）";
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    bubble.classList.remove("pending");
+    bubble.classList.add("error");
+    bubble.textContent = `出错了：${err.message}`;
+  } finally {
+    controller = null;
+    setStreaming(false);
+    currentMessageCount += 1;
+  }
+
+  // 首条消息用来给会话命名；期间切过会话就不改
+  if (isFirst && currentId === conversationId) {
+    await renameConversation(conversationId, text);
+  }
+}
+
+els.composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = els.input.value;
+  els.input.value = "";
+  autoGrow();
+  sendMessage(text);
+});
+
+els.input.addEventListener("input", autoGrow);
+
+els.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    els.composer.requestSubmit();
+  }
+});
+
+els.newChat.addEventListener("click", () => {
+  if (streaming) return;
+  createConversation();
+});
+
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => switchView(tab.dataset.view));
+}
+
+els.categoryFilter.addEventListener("change", loadExpenses);
+
+els.expenseRows.addEventListener("click", async (e) => {
+  const editBtn = e.target.closest(".edit");
+  if (editBtn) {
+    const row = lastExpenses.find((x) => x.id === Number(editBtn.dataset.id));
+    if (row) openEditModal(row);
+    return;
+  }
+
+  const delBtn = e.target.closest(".del");
+  if (!delBtn) return;
+  if (!confirm("确定删除这笔支出吗？")) return;
+  try {
+    const res = await fetch(`/expenses/${delBtn.dataset.id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`${res.status}`);
+    await loadExpenses();
+  } catch (err) {
+    alert(`删除失败：${err.message}`);
+  }
+});
+
+els.editSave.addEventListener("click", saveEdit);
+els.editCancel.addEventListener("click", () => {
+  els.editModal.classList.add("hidden");
+  editingId = null;
+});
+
+async function init() {
+  try {
+    await loadConversations();
+    if (conversations.length) {
+      await selectConversation(conversations[0].id);
+    } else {
+      await createConversation();
+    }
+  } catch (err) {
+    els.messages.replaceChildren();
+    appendMessage("assistant", `初始化失败：${err.message}`).classList.add("error");
+  }
+}
+
+init();
+</script>
 </body>
 </html>

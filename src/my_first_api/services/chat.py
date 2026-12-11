@@ -3,6 +3,7 @@
 以后接真模型时，只改这一层，路由层不用动。
 """
 
+import json
 import logging
 import time
 import uuid
@@ -303,7 +304,7 @@ async def event_stream(
                 }
             )
             logger.info("会话 %s 命中语义缓存，跳过模型调用", conversation_id)
-            yield f"data: {reply.replace(chr(10), ' ')}\n\n"
+            yield f"data: {json.dumps(reply, ensure_ascii=False)}\n\n"
             yield "event: done\ndata: [DONE]\n\n"
             return
 
@@ -331,8 +332,8 @@ async def event_stream(
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
                 pieces.append(piece)
-                # 模型回答里一旦有换行（列表、分段），SSE 会被拆成多个事件，前端拼接就乱了
-                yield f"data: {piece.replace(chr(10), ' ')}\n\n"
+                # JSON 编码后在单行内传输：既保留换行，又不会被 SSE 拆帧
+                yield f"data: {json.dumps(piece, ensure_ascii=False)}\n\n"
         except Exception:
             logger.exception("调用模型失败")
             call_logs.append(_build_error_log(request_id, conversation_id, request_started))
@@ -432,6 +433,19 @@ def create_conversation(db: Session, payload: ConversationCreate) -> Conversatio
     """创建一个新的对话记录，title 可以不传，created_at 由数据库填"""
     conversation = Conversation(title=payload.title)
     db.add(conversation)
+    db.commit()
+    db.refresh(conversation)
+    return conversation
+
+
+def update_conversation_title(
+    db: Session, conversation_id: int, title: str
+) -> Conversation | None:
+    """改会话标题，用于首条消息自动命名。查不到返回 None。"""
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        return None
+    conversation.title = title
     db.commit()
     db.refresh(conversation)
     return conversation

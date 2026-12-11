@@ -18,12 +18,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .logging_config import setup_logging
-from .routers import ai, chat, customers, items, system
+from .routers import ai, chat, customers, expenses, items, system
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -58,11 +58,18 @@ async def log_requests(request: Request, call_next):
 
 app.include_router(items.router)
 app.include_router(chat.router)
+app.include_router(expenses.router)
 app.include_router(customers.router)
 app.include_router(system.router)
 app.include_router(ai.router)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.get("/")
+async def root():
+    """访问根路径直接跳到聊天页面。"""
+    return RedirectResponse("/static/index.html")
 
 app.add_middleware(
     CORSMiddleware,

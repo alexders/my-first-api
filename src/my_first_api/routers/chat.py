@@ -8,7 +8,12 @@ from starlette import status
 
 from ..db import get_db
 from ..llm import get_llm_client
-from ..schemas import ConversationCreate, ConversationDetail, ConversationPublic
+from ..schemas import (
+    ConversationCreate,
+    ConversationDetail,
+    ConversationPublic,
+    ConversationUpdate,
+)
 from ..services import chat as service
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -48,6 +53,27 @@ async def chat_stream(
 def create_conversation(payload: ConversationCreate, db: Session = Depends(get_db)):
     """创建一个新的对话记录"""
     conversation = service.create_conversation(db, payload)
+    return conversation
+
+
+@router.patch(
+    "/conversations/{conversation_id}",
+    response_model=ConversationPublic,
+)
+def update_conversation(
+    conversation_id: int,
+    payload: ConversationUpdate,
+    db: Session = Depends(get_db),
+):
+    """修改会话标题，用于首条消息自动命名。"""
+    conversation = service.update_conversation_title(
+        db, conversation_id, payload.title
+    )
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
     return conversation
 
 
