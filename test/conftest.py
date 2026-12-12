@@ -8,8 +8,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from my_first_api.config import get_settings
 from my_first_api.db import Base, get_db
 from my_first_api.main import app
+
+# 测试固定 JWT 密钥，不依赖本地 .env（CI 上没有 .env 文件）
+# 长度需 >=32 字节，否则 PyJWT 会告警密钥强度不足
+get_settings().jwt_secret = "test-secret-for-pytest-0123456789abcdef"
 
 # 必须用内存库 "sqlite://"，不能复用生产库的 URL，
 # 否则 create_all / drop_all 会作用到 app.db 上。
