@@ -220,6 +220,14 @@
 - 踩坑：`routers/chat.py` 的 `event_stream` 调用漏传 `ledger_id`，导致 `prompt` 收到 `AsyncOpenAI` 对象，embedding 与入库双双报「not JSON serializable」；`chat_stream` 还漏了 `get_current_user`，已补
 - 踩坑：`get_ledger` 参数顺序在 `chat` 与 `expenses` 两个路由里传反，导致账目页 404「未找到账本」——多参数同类型时一律用关键字传参
 
+### 3.16 收紧迁移（阶段 3 收尾）
+
+- 迁移 `1489acd85ca0`：`conversations.user_id/ledger_id` 与 `expenses.ledger_id` 改非空，删除 `expenses.conversation_id`
+- `models` 同步：`Expense` 去掉 `conversation_id`，归属字段改 `Mapped[int]`
+- `add_expense_tool` 去掉 `conversation_id` 参数与双写，测试辅助函数同步精简
+- 坑：迁移先在本地执行了、代码还没改，一度处于「库比代码新」状态，期间记账/查账会因读取不存在的列而失败——正确顺序是「先改代码 → 停 app → 迁移 → 部署」
+- 坑：迁移前用 `docker compose down` 把数据库也停了，SSH 隧道直接断连；正确做法是 `docker compose stop app`，保留 db
+
 ---
 
 ## 4. 关键设计决策（面试可讲）
@@ -277,12 +285,11 @@
 
 ## 6. 当前状态
 
-> 🚧 **进行中：阶段 3.5 最后一步（收紧迁移）**
+> ✅ **阶段 3（数据归属）已完成**
 >
-> - 已完成：3.4 后端改造 + 测试（31 passed）、3.5 前端鉴权（登录页 / token / 账本选择器 / 401 自动登出）
-> - **未完成**：收紧迁移——`conversations.user_id` / `ledger_id` 改非空，删除 `expenses.conversation_id`
-> - 注意：删列后 `services/agent.py` 里 `add_expense_tool` 的 `conversation_id` 双写也要同步去掉
-> - 下一步：写第二个迁移（收紧 + 删列）→ 改 models → 改工具 → 跑测试
+> - 3.4 后端改造 + 测试（31 passed）、3.5 前端鉴权（登录 / token / 账本选择器）、3.6 收紧迁移全部落地
+> - 线上已部署并验证：登录、记账、查账、多账本隔离均正常
+> - 剩余可选项：路由层集成测试、HTTPS、登录限流、改掉 admin 弱密码
 
 - ✅ 线上部署完成，意图路由 + 三业务工具 + read_skill 可用
 - ✅ 成本核算、语义缓存、模型路由均已验证
