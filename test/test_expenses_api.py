@@ -17,31 +17,22 @@ def _register(client: TestClient, username: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _setup(
-    client: TestClient, session_factory, username: str
-) -> tuple[dict, int, int]:
-    """注册用户，返回 (headers, ledger_id, conversation_id)。"""
+def _setup(client: TestClient, username: str) -> tuple[dict, int]:
+    """注册用户，返回 (headers, ledger_id)。注册时会自动建默认账本。"""
     headers = _register(client, username)
     ledger_id = client.get("/ledgers", headers=headers).json()[0]["id"]
-    conversation = client.post(
-        f"/chat/conversations?ledger_id={ledger_id}",
-        json={"title": "测试"},
-        headers=headers,
-    ).json()
-    return headers, ledger_id, conversation["id"]
+    return headers, ledger_id
 
 
 def _seed(
     session_factory,
     ledger_id: int,
-    conversation_id: int,
     amount: str = "32.00",
     category: str = "餐饮",
 ) -> int:
     db = session_factory()
     try:
         expense = Expense(
-            conversation_id=conversation_id,
             ledger_id=ledger_id,
             amount=Decimal(amount),
             category=category,
@@ -57,9 +48,9 @@ def _seed(
 
 def test_list_expenses_returns_total_and_filters_by_category(session_factory):
     client = TestClient(app)
-    headers, ledger_id, conversation_id = _setup(client, session_factory, "exp_user")
-    _seed(session_factory, ledger_id, conversation_id, "32.00", "餐饮")
-    _seed(session_factory, ledger_id, conversation_id, "18.00", "交通")
+    headers, ledger_id = _setup(client, "exp_user")
+    _seed(session_factory, ledger_id, "32.00", "餐饮")
+    _seed(session_factory, ledger_id, "18.00", "交通")
 
     res = client.get(f"/expenses?ledger_id={ledger_id}", headers=headers)
 
@@ -79,10 +70,8 @@ def test_list_expenses_returns_total_and_filters_by_category(session_factory):
 
 def test_update_expense_only_changes_given_fields(session_factory):
     client = TestClient(app)
-    headers, ledger_id, conversation_id = _setup(
-        client, session_factory, "exp_update"
-    )
-    expense_id = _seed(session_factory, ledger_id, conversation_id)
+    headers, ledger_id = _setup(client, "exp_update")
+    expense_id = _seed(session_factory, ledger_id)
 
     res = client.patch(
         f"/expenses/{expense_id}",
@@ -100,8 +89,8 @@ def test_update_expense_only_changes_given_fields(session_factory):
 
 def test_update_expense_rejects_non_positive_amount(session_factory):
     client = TestClient(app)
-    headers, ledger_id, conversation_id = _setup(client, session_factory, "exp_zero")
-    expense_id = _seed(session_factory, ledger_id, conversation_id)
+    headers, ledger_id = _setup(client, "exp_zero")
+    expense_id = _seed(session_factory, ledger_id)
 
     res = client.patch(
         f"/expenses/{expense_id}",
@@ -113,8 +102,8 @@ def test_update_expense_rejects_non_positive_amount(session_factory):
 
 def test_delete_expense_removes_row(session_factory):
     client = TestClient(app)
-    headers, ledger_id, conversation_id = _setup(client, session_factory, "exp_del")
-    expense_id = _seed(session_factory, ledger_id, conversation_id)
+    headers, ledger_id = _setup(client, "exp_del")
+    expense_id = _seed(session_factory, ledger_id)
 
     res = client.delete(f"/expenses/{expense_id}", headers=headers)
     assert res.status_code == 204
@@ -130,8 +119,8 @@ def test_expenses_require_token(session_factory):
 
 def test_cannot_access_other_users_expense(session_factory):
     client = TestClient(app)
-    _headers_a, ledger_a, conv_a = _setup(client, session_factory, "owner")
-    expense_id = _seed(session_factory, ledger_a, conv_a)
+    _, ledger_a = _setup(client, "owner")
+    expense_id = _seed(session_factory, ledger_a)
 
     headers_b = _register(client, "intruder")
     res = client.delete(f"/expenses/{expense_id}", headers=headers_b)

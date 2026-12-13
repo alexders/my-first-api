@@ -227,7 +227,6 @@ async def query_expense_tool(
 
 
 async def add_expense_tool(
-    conversation_id: int,
     ledger_id: int,
     spent_at: str,
     amount: float,
@@ -259,7 +258,6 @@ async def add_expense_tool(
             )
 
         expense = Expense(
-            conversation_id=conversation_id,
             ledger_id=ledger_id,
             amount=value,
             category=category,
@@ -423,7 +421,6 @@ async def agent_stream(
                     )
                 elif name == "add_expense":
                     result = await add_expense_tool(
-                        conversation_id=conversation_id,
                         ledger_id=ledger_id,
                         spent_at=args.get("spent_at", ""),
                         amount=args.get("amount", 0),

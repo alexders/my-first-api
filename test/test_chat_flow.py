@@ -212,12 +212,11 @@ def test_write_is_idempotent(session_factory):
     finally:
         db.close()
 
-def _add_expense(session_factory, conversation_id: int, ledger_id: int) -> None:
+def _add_expense(session_factory, ledger_id: int) -> None:
     db = session_factory()
     try:
         db.add(
             Expense(
-                conversation_id=conversation_id,
                 ledger_id=ledger_id,
                 amount=Decimal("32.00"),
                 category="餐饮",
@@ -230,7 +229,7 @@ def _add_expense(session_factory, conversation_id: int, ledger_id: int) -> None:
 
 def test_report_loads_skill_and_queries_data(session_factory):
     conversation_id, ledger_id = _new_conversation(session_factory)
-    _add_expense(session_factory, conversation_id, ledger_id)
+    _add_expense(session_factory, ledger_id)
 
     client = FakeClient(
         [
@@ -291,7 +290,7 @@ def test_report_loads_skill_and_queries_data(session_factory):
 
 def test_query_uses_business_model_and_tools(session_factory):
     conversation_id, ledger_id = _new_conversation(session_factory)
-    _add_expense(session_factory, conversation_id, ledger_id)
+    _add_expense(session_factory, ledger_id)
 
     client = FakeClient(
         [
