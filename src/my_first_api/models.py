@@ -34,6 +34,12 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    ledger_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ledgers.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     title: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -109,6 +115,9 @@ class Expense(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     conversation_id: Mapped[int] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    ledger_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ledgers.id", ondelete="CASCADE"), index=True, nullable=True
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     category: Mapped[str] = mapped_column(String(32))

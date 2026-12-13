@@ -202,7 +202,7 @@ async def search_memory(
 
 
 async def query_expense_tool(
-    conversation_id: int,
+    ledger_id: int,
     date_from: str,
     date_to: str,
     category: str | None = None,
@@ -213,7 +213,7 @@ async def query_expense_tool(
     try:
         rows = query_expense(
             db,
-            conversation_id=conversation_id,
+            ledger_id=ledger_id,
             date_from=date.fromisoformat(date_from),
             date_to=date.fromisoformat(date_to),
             category=category,
@@ -228,6 +228,7 @@ async def query_expense_tool(
 
 async def add_expense_tool(
     conversation_id: int,
+    ledger_id: int,
     spent_at: str,
     amount: float,
     category: str,
@@ -243,10 +244,10 @@ async def add_expense_tool(
             return "金额必须大于 0"
         day = date.fromisoformat(spent_at)
 
-        # 判重：同会话 + 同日期 + 同金额 + 同类别，视为同一笔
+        #   判重按账本：同一账本内跨会话也不允许重复记账
         existing = db.scalars(
             select(Expense)
-            .where(Expense.conversation_id == conversation_id)
+            .where(Expense.ledger_id == ledger_id)
             .where(Expense.spent_at == day)
             .where(Expense.amount == value)
             .where(Expense.category == category)
@@ -259,6 +260,7 @@ async def add_expense_tool(
 
         expense = Expense(
             conversation_id=conversation_id,
+            ledger_id=ledger_id,
             amount=value,
             category=category,
             spent_at=day,
@@ -284,6 +286,7 @@ async def add_expense_tool(
 async def agent_stream(
     messages: list[dict],
     conversation_id: int,
+    ledger_id: int,
     exclude_id: int | None = None,
     client: AsyncOpenAI | None = None,
     usage_holder: dict | None = None,
@@ -412,7 +415,7 @@ async def agent_stream(
                     )
                 elif name == "query_expenses":
                     result = await query_expense_tool(
-                        conversation_id=conversation_id,
+                        ledger_id=ledger_id,
                         date_from=args.get("date_from", ""),
                         date_to=args.get("date_to", ""),
                         category=args.get("category"),
@@ -421,6 +424,7 @@ async def agent_stream(
                 elif name == "add_expense":
                     result = await add_expense_tool(
                         conversation_id=conversation_id,
+                        ledger_id=ledger_id,
                         spent_at=args.get("spent_at", ""),
                         amount=args.get("amount", 0),
                         category=args.get("category", ""),

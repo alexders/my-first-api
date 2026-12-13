@@ -10,7 +10,14 @@ from sqlalchemy import select
 
 import my_first_api.services.chat as chat_module
 from my_first_api.config import get_settings
-from my_first_api.models import Conversation, Expense, RequestLog, SemanticCache
+from my_first_api.models import (
+    Conversation,
+    Expense,
+    Ledger,
+    RequestLog,
+    SemanticCache,
+    User,
+)
 from my_first_api.services.chat import event_stream
 
 settings = get_settings()
@@ -34,29 +41,49 @@ def _sse_text(chunks: list[str]) -> str:
                 parts.append(data)
     return "".join(parts)
 
-def _new_conversation(session_factory) -> int:
+def _new_conversation(session_factory) -> tuple[int, int]:
+    """建用户 + 账本 + 会话，返回 (conversation_id, ledger_id)。"""
     db = session_factory()
     try:
-        conversation = Conversation(title="测试会话")
+        user = User(username="tester", password_hash="x")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        ledger = Ledger(user_id=user.id, name="测试账本")
+        db.add(ledger)
+        db.commit()
+        db.refresh(ledger)
+
+        conversation = Conversation(
+            title="测试会话",
+            user_id=user.id,
+            ledger_id=ledger.id,
+        )
         db.add(conversation)
         db.commit()
         db.refresh(conversation)
-        return conversation.id
+        return conversation.id, ledger.id
     finally:
         db.close()
+
 
 
 def test_chat_uses_router_model_and_writes_cache(session_factory, monkeypatch):
     # SQLite 不支持向量运算符，这里直接声明"缓存未命中"
     monkeypatch.setattr(chat_module, chat_module.find_cached_answer.__name__, lambda *a, **k: None)
 
-    conversation_id = _new_conversation(session_factory)
+    conversation_id, ledger_id = _new_conversation(session_factory)
     client = FakeClient([intent_reply("chat"), text_reply("你好呀，有什么可以帮你？")])
 
     chunks = asyncio.run(
         _drain(
             event_stream(
-                conversation_id, "你好", client, session_factory=session_factory
+                conversation_id,
+                ledger_id,
+                "你好",
+                client,
+                session_factory=session_factory,
             )
         )
     )
@@ -98,7 +125,7 @@ def _add_cache(session_factory,conversation_id:int) ->None:
         db.close()
 
 def test_write_clears_cache(session_factory):
-    conversation_id = _new_conversation(session_factory)
+    conversation_id, ledger_id = _new_conversation(session_factory)
     _add_cache(session_factory,conversation_id)
 
     payload = {
@@ -118,6 +145,7 @@ def test_write_clears_cache(session_factory):
             _drain(
                 event_stream(
                     conversation_id,
+                    ledger_id,
                     "昨天午饭花了32块",
                     client,
                     session_factory=session_factory,
@@ -143,7 +171,7 @@ def test_write_clears_cache(session_factory):
         db.close()
 
 def test_write_is_idempotent(session_factory):
-    conversation_id = _new_conversation(session_factory)
+    conversation_id, ledger_id = _new_conversation(session_factory)
     payload = {
         "spent_at": "2026-12-08",
         "amount": 32,
@@ -165,6 +193,7 @@ def test_write_is_idempotent(session_factory):
             _drain(
                 event_stream(
                     conversation_id,
+                    ledger_id,
                     "昨天午饭花了32块",
                     client,
                     session_factory=session_factory,
@@ -183,12 +212,13 @@ def test_write_is_idempotent(session_factory):
     finally:
         db.close()
 
-def _add_expense(session_factory, conversation_id: int) -> None:
+def _add_expense(session_factory, conversation_id: int, ledger_id: int) -> None:
     db = session_factory()
     try:
         db.add(
             Expense(
                 conversation_id=conversation_id,
+                ledger_id=ledger_id,
                 amount=Decimal("32.00"),
                 category="餐饮",
                 spent_at=date(2026, 12, 8),
@@ -199,8 +229,8 @@ def _add_expense(session_factory, conversation_id: int) -> None:
         db.close()
 
 def test_report_loads_skill_and_queries_data(session_factory):
-    conversation_id = _new_conversation(session_factory)
-    _add_expense(session_factory, conversation_id)
+    conversation_id, ledger_id = _new_conversation(session_factory)
+    _add_expense(session_factory, conversation_id, ledger_id)
 
     client = FakeClient(
         [
@@ -218,6 +248,7 @@ def test_report_loads_skill_and_queries_data(session_factory):
         _drain(
             event_stream(
                 conversation_id,
+                ledger_id,
                 "帮我生成这个月的消费报告",
                 client,
                 session_factory=session_factory,
@@ -259,8 +290,8 @@ def test_report_loads_skill_and_queries_data(session_factory):
 
 
 def test_query_uses_business_model_and_tools(session_factory):
-    conversation_id = _new_conversation(session_factory)
-    _add_expense(session_factory, conversation_id)
+    conversation_id, ledger_id = _new_conversation(session_factory)
+    _add_expense(session_factory, conversation_id, ledger_id)
 
     client = FakeClient(
         [
@@ -277,6 +308,7 @@ def test_query_uses_business_model_and_tools(session_factory):
         _drain(
             event_stream(
                 conversation_id,
+                ledger_id,
                 "昨天吃饭花了多少钱",
                 client,
                 session_factory=session_factory,
@@ -315,13 +347,14 @@ def test_query_uses_business_model_and_tools(session_factory):
 
 
 def test_llm_failure_is_logged_as_error(session_factory):
-    conversation_id = _new_conversation(session_factory)
+    conversation_id, ledger_id = _new_conversation(session_factory)
     client = FakeClient([intent_reply("query"), error_reply()])
 
     chunks = asyncio.run(
         _drain(
             event_stream(
                 conversation_id,
+                ledger_id,
                 "昨天花了多少钱",
                 client,
                 session_factory=session_factory,

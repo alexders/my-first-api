@@ -194,6 +194,7 @@ def _build_error_log(
 
 async def event_stream(
     conversation_id: int,
+    ledger_id: int,
     prompt: str,
     client: AsyncOpenAI | None = None,
     session_factory: Callable[[], Session] = SessionLocal,
@@ -320,6 +321,7 @@ async def event_stream(
             async for piece in agent_stream(
                 history,
                 conversation_id=conversation_id,
+                ledger_id=ledger_id,
                 exclude_id=user_msg.id,
                 client=client,
                 usage_holder=usage_holder,
@@ -429,9 +431,13 @@ async def event_stream(
         db.close()
 
 
-def create_conversation(db: Session, payload: ConversationCreate) -> Conversation:
+def create_conversation(db: Session,user_id: int, ledger_id: int,payload: ConversationCreate) -> Conversation:
     """创建一个新的对话记录，title 可以不传，created_at 由数据库填"""
-    conversation = Conversation(title=payload.title)
+    conversation = Conversation(
+        title=payload.title,
+        user_id=user_id,
+        ledger_id=ledger_id,
+    )
     db.add(conversation)
     db.commit()
     db.refresh(conversation)
@@ -439,11 +445,13 @@ def create_conversation(db: Session, payload: ConversationCreate) -> Conversatio
 
 
 def update_conversation_title(
-    db: Session, conversation_id: int, title: str
+    db: Session, conversation_id: int, title: str,user_id: int | None = None
 ) -> Conversation | None:
     """改会话标题，用于首条消息自动命名。查不到返回 None。"""
     conversation = db.get(Conversation, conversation_id)
     if conversation is None:
+        return None
+    if user_id is not None and conversation.user_id != user_id:
         return None
     conversation.title = title
     db.commit()
@@ -451,19 +459,21 @@ def update_conversation_title(
     return conversation
 
 
-def list_conversations(db: Session) -> list[Conversation]:
+def list_conversations(db: Session,user_id: int, ledger_id: int) -> list[Conversation]:
     """查出所有对话，按 id 升序"""
-    stmt = select(Conversation).order_by(Conversation.id.desc())
+    stmt = select(Conversation).where(Conversation.user_id== user_id).where(Conversation.ledger_id == ledger_id).order_by(Conversation.id.desc())
     return list(db.scalars(stmt).all())
 
 
-def get_conversation_detail(db: Session, conversation_id: int) -> Conversation | None:
+def get_conversation_detail(db: Session,conversation_id: int,user_id: int | None = None) -> Conversation | None:
     """会话详情，连同它的全部消息一起查出来。查不到返回 None。"""
     stmt = (
         select(Conversation)
         .options(selectinload(Conversation.messages))
         .where(Conversation.id == conversation_id)
     )
+    if user_id is not None:
+        stmt = stmt.where(Conversation.user_id == user_id)
     return db.scalars(stmt).first()
 
 

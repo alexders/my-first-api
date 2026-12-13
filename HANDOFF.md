@@ -197,7 +197,18 @@
 - `GET / POST / PATCH / DELETE /ledgers` 全部依赖 `get_current_user`
 - 归属校验放在服务层：不属于当前用户的账本返回 404 而非 403，避免泄露 id 是否存在
 - 不允许删除最后一个账本（返回 400），防止用户陷入无账本可用的死状态
-- ⚠️ 会话与账目尚未挂 `ledger_id`（阶段 3），删除账本暂时不影响已有数据
+- ⚠️ 会话与账目已挂 `ledger_id`（阶段 3.4），账本删除的级联策略待定
+
+### 3.14 数据归属改造（阶段 3.4）
+
+- `conversations` 加 `user_id` / `ledger_id`，`expenses` 加 `ledger_id`；历史数据回填到首个用户与首个账本
+- 账目查询维度从 `conversation_id` 改为 `ledger_id`：同一账本下跨会话共享账目，修复「换会话查不到旧账」
+- `query_expense_tool` 改用 `ledger_id`；`add_expense_tool` 过渡期双写 `conversation_id` + `ledger_id`
+- 记账判重从「同会话」升级为「同账本」，避免换会话重复记账
+- `chat` / `expenses` 全部接口挂 `get_current_user`，会话按 `user_id + ledger_id` 过滤
+- 越权统一返回 404，不泄露资源是否存在
+- 迁移采用扩展-收缩：先加可空列并回填、代码双写，最后收紧约束并删除 `expenses.conversation_id`（**未执行**）
+- 测试：31 passed，新增「无 token 401」「删别人账目 404」两条安全用例
 
 ---
 
@@ -256,6 +267,13 @@
 
 ## 6. 当前状态
 
+> 🚧 **进行中：阶段 3.5（数据归属收尾）**
+>
+> - 已完成：3.4 后端改造 + 测试（31 passed）——迁移加列回填、services 与 routers 全部切到 `ledger_id`、接口鉴权
+> - **未完成**：① 前端接入 token 与账本选择器；② 收紧迁移（`conversations.user_id/ledger_id` 非空，删除 `expenses.conversation_id`）
+> - ⚠️ 前端现在仍调无 token 的旧接口，页面会全部 401，**未接入前不可对外使用**
+> - 下一步：先改前端（`static/index.html` 带 Bearer、账本下拉），页面恢复后再做收紧迁移
+
 - ✅ 线上部署完成，意图路由 + 三业务工具 + read_skill 可用
 - ✅ 成本核算、语义缓存、模型路由均已验证
 - ✅ 意图分类器 17/17，危险误判 0
@@ -266,6 +284,7 @@
 - ✅ 账目管理：列表、类别筛选、编辑、删除，接口有测试覆盖
 - ✅ 认证基础：注册 / 登录 / JWT / 当前用户，`users` 表已迁移
 - ✅ 账本：注册送默认账本，增删改查按用户隔离
+- ✅ 数据归属：会话 / 账目按 `user_id` + `ledger_id` 隔离，接口全部鉴权
 - ⚠️ 报告请求约 2.9 分/次，3 轮 qwen4-max
 - ⚠️ 本地直连生产库（同一套数据）
 - ⚠️ 测试数据污染：会话 14~20 有测试消息和账目

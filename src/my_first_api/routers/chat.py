@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 from starlette import status
 
 from ..db import get_db
+from ..deps import get_current_user
 from ..llm import get_llm_client
+from ..models import User
 from ..schemas import (
     ConversationCreate,
     ConversationDetail,
@@ -15,6 +17,7 @@ from ..schemas import (
     ConversationUpdate,
 )
 from ..services import chat as service
+from ..services import ledgers as ledger_services
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -33,6 +36,11 @@ async def chat_stream(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
         )
+    if conversation.ledger_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="会话缺少账本归属",
+        )
     # 下面返回一个 StreamingResponse，里面的内容是一个异步生成器
     return StreamingResponse(
         service.event_stream(conversation_id, message, client),
@@ -50,9 +58,17 @@ async def chat_stream(
     response_model=ConversationPublic,
     status_code=status.HTTP_201_CREATED,
 )
-def create_conversation(payload: ConversationCreate, db: Session = Depends(get_db)):
-    """创建一个新的对话记录"""
-    conversation = service.create_conversation(db, payload)
+def create_conversation(
+        payload: ConversationCreate,
+        ledger_id: int,
+        db: Session = Depends(get_db),
+        user: User = Depends(get_current_user),):
+    """在指定账本下创建会话，账本必须属于当前用户。"""
+    if ledger_services.get_ledger(db,ledger_id,user.id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定账本"
+        )
+    conversation = service.create_conversation(db, user.id, ledger_id ,payload)
     return conversation
 
 
@@ -63,11 +79,12 @@ def create_conversation(payload: ConversationCreate, db: Session = Depends(get_d
 def update_conversation(
     conversation_id: int,
     payload: ConversationUpdate,
+    user:User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """修改会话标题，用于首条消息自动命名。"""
     conversation = service.update_conversation_title(
-        db, conversation_id, payload.title
+        db, conversation_id, payload.title,user_id=user.id
     )
     if not conversation:
         raise HTTPException(
@@ -78,16 +95,17 @@ def update_conversation(
 
 
 @router.get("/conversations", response_model=list[ConversationPublic])
-def list_conversations(db: Session = Depends(get_db)):
+def list_conversations(ledger_id: int,db: Session = Depends(get_db),user: User = Depends(get_current_user)):
     """查出所有对话，按 id 降序"""
-    conversation = service.list_conversations(db)
+
+    conversation = service.list_conversations(db,user_id=user.id,ledger_id=ledger_id)
     return conversation
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
-def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
+def get_conversation(conversation_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """会话详情，连同它的全部消息一起查出来。查不到返回 404。"""
-    conversation = service.get_conversation_detail(db, conversation_id)
+    conversation = service.get_conversation_detail(db, conversation_id,user_id=user.id)
     if not conversation:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
