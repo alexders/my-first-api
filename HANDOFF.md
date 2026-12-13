@@ -210,6 +210,16 @@
 - 迁移采用扩展-收缩：先加可空列并回填、代码双写，最后收紧约束并删除 `expenses.conversation_id`（**未执行**）
 - 测试：31 passed，新增「无 token 401」「删别人账目 404」两条安全用例
 
+### 3.15 前端鉴权（阶段 3.5）
+
+- `static/index.html` 重写：登录 / 注册页、token 存 `localStorage`、刷新自动恢复
+- 所有请求带 `Authorization: Bearer`，SSE 流式请求单独处理 token 与 401
+- 401 统一自动登出并回到登录页
+- 侧栏加账本下拉（默认选最早创建的账本）与新建账本入口
+- 会话列表 / 账目列表全部按 `ledger_id` 过滤；账目表支持编辑与删除
+- 踩坑：`routers/chat.py` 的 `event_stream` 调用漏传 `ledger_id`，导致 `prompt` 收到 `AsyncOpenAI` 对象，embedding 与入库双双报「not JSON serializable」；`chat_stream` 还漏了 `get_current_user`，已补
+- 踩坑：`get_ledger` 参数顺序在 `chat` 与 `expenses` 两个路由里传反，导致账目页 404「未找到账本」——多参数同类型时一律用关键字传参
+
 ---
 
 ## 4. 关键设计决策（面试可讲）
@@ -267,12 +277,12 @@
 
 ## 6. 当前状态
 
-> 🚧 **进行中：阶段 3.5（数据归属收尾）**
+> 🚧 **进行中：阶段 3.5 最后一步（收紧迁移）**
 >
-> - 已完成：3.4 后端改造 + 测试（31 passed）——迁移加列回填、services 与 routers 全部切到 `ledger_id`、接口鉴权
-> - **未完成**：① 前端接入 token 与账本选择器；② 收紧迁移（`conversations.user_id/ledger_id` 非空，删除 `expenses.conversation_id`）
-> - ⚠️ 前端现在仍调无 token 的旧接口，页面会全部 401，**未接入前不可对外使用**
-> - 下一步：先改前端（`static/index.html` 带 Bearer、账本下拉），页面恢复后再做收紧迁移
+> - 已完成：3.4 后端改造 + 测试（31 passed）、3.5 前端鉴权（登录页 / token / 账本选择器 / 401 自动登出）
+> - **未完成**：收紧迁移——`conversations.user_id` / `ledger_id` 改非空，删除 `expenses.conversation_id`
+> - 注意：删列后 `services/agent.py` 里 `add_expense_tool` 的 `conversation_id` 双写也要同步去掉
+> - 下一步：写第二个迁移（收紧 + 删列）→ 改 models → 改工具 → 跑测试
 
 - ✅ 线上部署完成，意图路由 + 三业务工具 + read_skill 可用
 - ✅ 成本核算、语义缓存、模型路由均已验证

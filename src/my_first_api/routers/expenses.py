@@ -26,7 +26,10 @@ def list_expenses(
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
 ):
-    if ledger_service.get_ledger(db, user.id, ledger_id) is None:
+    if (
+        ledger_service.get_ledger(db, ledger_id=ledger_id, user_id=user.id)
+        is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="未找到账本"
         )

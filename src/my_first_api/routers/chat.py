@@ -26,12 +26,15 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 async def chat_stream(
     conversation_id: int,
     message: str,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     client: AsyncOpenAI = Depends(get_llm_client),
 ):
     """流式输出模型的回答，同时把这一轮的问答存进数据库。"""
-    # 先查出这个会话是否存在
-    conversation = service.get_conversation_detail(db, conversation_id)
+    # 先查出这个会话是否存在，并校验归属
+    conversation = service.get_conversation_detail(
+        db, conversation_id, user_id=user.id
+    )
     if not conversation:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
@@ -43,7 +46,9 @@ async def chat_stream(
         )
     # 下面返回一个 StreamingResponse，里面的内容是一个异步生成器
     return StreamingResponse(
-        service.event_stream(conversation_id, message, client),
+        service.event_stream(
+            conversation_id, conversation.ledger_id, message, client
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
