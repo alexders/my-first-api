@@ -69,7 +69,10 @@ def create_conversation(
         db: Session = Depends(get_db),
         user: User = Depends(get_current_user),):
     """在指定账本下创建会话，账本必须属于当前用户。"""
-    if ledger_services.get_ledger(db,ledger_id,user.id) is None:
+    if (
+        ledger_services.get_ledger(db, user_id=user.id, ledger_id=ledger_id)
+        is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定账本"
         )

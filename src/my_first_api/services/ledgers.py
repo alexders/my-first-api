@@ -49,7 +49,7 @@ def delete_ledger(db: Session, user_id: int, ledger_id: int) -> str:
     db.commit()
     return "ok"
 
-def get_ledger(db:Session,ledger_id:int,user_id:int) ->Ledger | None:
+def get_ledger(db: Session, user_id: int, ledger_id: int) -> Ledger | None:
     """只能取到自己名下的账本，别人的当作不存在。"""
     ledger =db.get(Ledger, ledger_id)
     if ledger is None or ledger.user_id != user_id:
